@@ -85,33 +85,55 @@ def run(work, name, args, marker, verify=False, keyboard=False, acceleration="mu
     print(f"{name} passed")
 
 
-with tempfile.TemporaryDirectory(prefix="fusion-") as directory:
-    work = Path(directory)
-    run(work, "framebuffer", ["-smp", "1", "-kernel", str(ASSETS / "frame.bin")],
-        "Bare metal ARM64 CPU test reached UART", True)
-    for name in ("code", "vars"):
-        with lzma.open(ASSETS / f"{name}.fd.xz", "rb") as source, (work / f"{name}.fd").open("wb") as dest:
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="fusion-") as directory:
+        work = Path(directory)
+        run(work, "framebuffer", ["-smp", "1", "-kernel", str(ASSETS / "frame.bin")],
+            "Bare metal ARM64 CPU test reached UART", True)
+        for name in ("code", "vars"):
+            with lzma.open(ASSETS / f"{name}.fd.xz", "rb") as source, (work / f"{name}.fd").open("wb") as dest:
+                shutil.copyfileobj(source, dest)
+        firmware = ["-smp", "2",
+                    "-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={work / 'code.fd'}",
+                    "-drive", f"if=pflash,unit=1,format=raw,file={work / 'vars.fd'}",
+                    "-device", "qemu-xhci,id=usb", "-device", "usb-kbd,bus=usb.0",
+                    "-device", "usb-tablet,bus=usb.0"]
+        run(work, "UEFI and held Enter", firmware, "UEFI Interactive Shell", keyboard=True)
+        with lzma.open(ASSETS / "vars.fd.xz", "rb") as source, (work / "vars.fd").open("wb") as dest:
             shutil.copyfileobj(source, dest)
-    firmware = ["-smp", "2",
-                "-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={work / 'code.fd'}",
-                "-drive", f"if=pflash,unit=1,format=raw,file={work / 'vars.fd'}",
-                "-device", "qemu-xhci,id=usb", "-device", "usb-kbd,bus=usb.0",
-                "-device", "usb-tablet,bus=usb.0"]
-    run(work, "UEFI and held Enter", firmware, "UEFI Interactive Shell", keyboard=True)
-    with lzma.open(ASSETS / "vars.fd.xz", "rb") as source, (work / "vars.fd").open("wb") as dest:
-        shutil.copyfileobj(source, dest)
-    media = ASSETS / "uefi-probe.iso"
-    run(work, "Compatibility UEFI CD boot", [*firmware,
-        "-drive", f"if=none,id=installer,media=cdrom,readonly=on,format=raw,file={media}",
-        "-device", "virtio-scsi-pci,id=scsi",
-        "-device", "scsi-cd,bus=scsi.0,drive=installer,bootindex=1"],
-        "OS Vision UEFI media probe reached entry", acceleration="single")
+        media = ASSETS / "uefi-probe.iso"
+        run(work, "Compatibility UEFI CD boot", [*firmware,
+            "-drive", f"if=none,id=installer,media=cdrom,readonly=on,format=raw,file={media}",
+            "-device", "virtio-scsi-pci,id=scsi",
+            "-device", "scsi-cd,bus=scsi.0,drive=installer,bootindex=1"],
+            "OS Vision UEFI media probe reached entry", acceleration="single")
 
-    for name in ("code", "vars"):
-        with lzma.open(ASSETS / f"vectras-{name}.fd.xz", "rb") as source, (work / f"{name}.fd").open("wb") as dest:
+        for name in ("code", "vars"):
+            with lzma.open(ASSETS / f"vectras-{name}.fd.xz", "rb") as source, (work / f"{name}.fd").open("wb") as dest:
+                shutil.copyfileobj(source, dest)
+        run(work, "Vectras firmware with USB CD boot", [*firmware,
+            "-drive", f"if=none,id=installer,media=cdrom,readonly=on,format=raw,file={media}",
+            "-device", "nec-usb-xhci,id=installusb",
+            "-device", "usb-storage,bus=installusb.0,drive=installer,bootindex=1"],
+            "OS Vision UEFI media probe reached entry", cpu="max,pauth-impdef=on")
+
+        with lzma.open(ASSETS / "vectras-vars.fd.xz", "rb") as source, (work / "vars.fd").open("wb") as dest:
             shutil.copyfileobj(source, dest)
-    run(work, "Vectras firmware with USB CD boot", [*firmware,
-        "-drive", f"if=none,id=installer,media=cdrom,readonly=on,format=raw,file={media}",
-        "-device", "nec-usb-xhci,id=installusb",
-        "-device", "usb-storage,bus=installusb.0,drive=installer,bootindex=1"],
-        "OS Vision UEFI media probe reached entry", cpu="max,pauth-impdef=on")
+        win_vars = work / "windows-vars.qcow2"
+        win_disk = work / "windows-virtio.qcow2"
+        subprocess.run(["qemu-img", "convert", "-f", "raw", "-O", "qcow2", work / "vars.fd", win_vars], check=True)
+        subprocess.run(["qemu-img", "create", "-f", "qcow2", "-o",
+                        "lazy_refcounts=on,extended_l2=on", win_disk, "64G"], check=True)
+        windows_firmware = firmware.copy()
+        windows_firmware[5] = f"if=pflash,unit=1,id=vars-win,node-name=windows-variables,format=qcow2,file={win_vars}"
+        run(work, "Windows preset CPU and dual USB media", [*windows_firmware,
+            "-drive", f"if=none,id=installer,media=cdrom,readonly=on,format=raw,file={media}",
+            "-drive", f"if=none,id=drivers,media=cdrom,readonly=on,format=raw,file={media}",
+            "-device", "nec-usb-xhci,id=installusb",
+            "-device", "usb-storage,bus=installusb.0,drive=installer,bootindex=1",
+            "-device", "usb-storage,bus=installusb.0,drive=drivers",
+            "-drive", f"if=none,id=os,node-name=windows-system,format=qcow2,file={win_disk}",
+            "-device", "virtio-blk-pci,drive=os,bootindex=2",
+            "-netdev", "user,id=windows-net",
+            "-device", "virtio-net-pci,netdev=windows-net,romfile="],
+            "OS Vision UEFI media probe reached entry", cpu="neoverse-n1")

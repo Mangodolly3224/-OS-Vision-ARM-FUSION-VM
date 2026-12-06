@@ -2,7 +2,7 @@ name: OS Vision Fusion 6.0
 
 on:
   push:
-    branches: [fusion/6.0-monorepo, fusion-restructure, fusion-power-controls, fusion-terminal-log, fusion-boot-recovery, fusion-windows-arm64]
+    branches: [fusion/6.0-monorepo, fusion-restructure, fusion-power-controls, fusion-terminal-log, fusion-boot-recovery, fusion-windows-arm64, fusion-utm-preset]
   pull_request:
   workflow_dispatch:
 
@@ -17,7 +17,7 @@ jobs:
       - name: Install guest toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y binutils-aarch64-linux-gnu qemu-efi-aarch64 qemu-system-arm lld mtools xorriso xz-utils
+          sudo apt-get install -y binutils-aarch64-linux-gnu qemu-efi-aarch64 qemu-system-arm qemu-system-gui qemu-utils lld mtools xorriso xz-utils
       - name: Check extracted guest source
         run: |
           find guest-os -path '*/legacy/*.sh' -print0 | xargs -0 -n1 bash -n
@@ -37,6 +37,7 @@ jobs:
       - run: make guest
         if: steps.guest-cache.outputs.cache-hit != 'true'
       - run: python3 scripts/smoke-guest.py
+      - run: python3 scripts/smoke-snapshot.py
       - uses: actions/upload-artifact@v4
         with:
           name: fusion-guest-assets
@@ -74,14 +75,14 @@ jobs:
         run: ./gradlew :android-host:assembleDebug
       - name: Verify APK
         run: |
-          cp android-host/build/outputs/apk/debug/android-host-debug.apk OS-Vision-Fusion-6.0.4-arm64.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose OS-Vision-Fusion-6.0.4-arm64.apk
-          python3 scripts/verify-apk.py OS-Vision-Fusion-6.0.4-arm64.apk
-          sha256sum OS-Vision-Fusion-6.0.4-arm64.apk > OS-Vision-Fusion-6.0.4-arm64.apk.sha256
+          cp android-host/build/outputs/apk/debug/android-host-debug.apk OS-Vision-Fusion-6.0.5-arm64.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose OS-Vision-Fusion-6.0.5-arm64.apk
+          python3 scripts/verify-apk.py OS-Vision-Fusion-6.0.5-arm64.apk
+          sha256sum OS-Vision-Fusion-6.0.5-arm64.apk > OS-Vision-Fusion-6.0.5-arm64.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: OS-Vision-Fusion-6.0.4-arm64
+          name: OS-Vision-Fusion-6.0.5-arm64
           path: |
-            OS-Vision-Fusion-6.0.4-arm64.apk
-            OS-Vision-Fusion-6.0.4-arm64.apk.sha256
+            OS-Vision-Fusion-6.0.5-arm64.apk
+            OS-Vision-Fusion-6.0.5-arm64.apk.sha256
           if-no-files-found: error

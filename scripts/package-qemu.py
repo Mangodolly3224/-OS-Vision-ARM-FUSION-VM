@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BASE = "https://packages.termux.dev/apt/termux-main"
 LOCK = ROOT / "native-runtime" / "packages.json"
 BUILD = ROOT / "native-runtime" / "build"
-TOOLS = ("qemu-system-aarch64-headless",)
+TOOLS = ("qemu-system-aarch64-headless", "qemu-utils")
 SYSTEM = set("libc.so libm.so libdl.so liblog.so libandroid.so libz.so libEGL.so libGLESv2.so libOpenSLES.so libaaudio.so libmediandk.so libjnigraphics.so".split())
 
 
@@ -98,6 +98,7 @@ def package(prefix, target):
             patch("--set-soname", name, dest)
 
     add(prefix / "bin/qemu-system-aarch64", "libqemuengine.so")
+    add(prefix / "bin/qemu-img", "libqemuimg.so")
     data = prefix / "share/qemu"
     required = [data / "vgabios-ramfb.bin", *sorted((data / "keymaps").glob("*"))]
     if len(required) < 2 or not all(path.is_file() for path in required):

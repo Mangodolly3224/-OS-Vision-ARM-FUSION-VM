@@ -36,6 +36,10 @@ final class VmStorage {
         vars = new File(profile, firmwarePrefix + "vars-600.fd");
     }
 
+    File windowsVariables() {
+        return new File(vars.getParentFile(), "windows-vars.qcow2");
+    }
+
     void prepare(boolean diagnostic) throws IOException {
         unpackResources();
         if (diagnostic) {

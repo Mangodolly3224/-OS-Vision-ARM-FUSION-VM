@@ -12,7 +12,6 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -27,10 +26,19 @@ public final class VmLauncher {
         INSTALLER_COMPATIBILITY,
         WINDOWS_INSTALLER,
         WINDOWS_DISK,
-        VECTRAS_MEDIA_PROBE;
+        VECTRAS_MEDIA_PROBE,
+        WINDOWS_RESTORE,
+        WINDOWS_DISK_RAMFB;
+
+        public boolean windows() {
+            return this == WINDOWS_INSTALLER
+                    || this == WINDOWS_DISK
+                    || this == WINDOWS_RESTORE
+                    || this == WINDOWS_DISK_RAMFB;
+        }
 
         boolean vectrasFirmware() {
-            return this == WINDOWS_INSTALLER || this == WINDOWS_DISK || this == VECTRAS_MEDIA_PROBE;
+            return windows() || this == VECTRAS_MEDIA_PROBE;
         }
     }
 
@@ -52,6 +60,7 @@ public final class VmLauncher {
     private volatile boolean busy;
     private volatile boolean cancel;
     private volatile QmpController monitor;
+    private volatile FusionSnapshotManager snapshots;
 
     public VmLauncher(Context context, Listener listener) {
         this.context = context.getApplicationContext();
@@ -76,6 +85,10 @@ public final class VmLauncher {
     }
 
     public void start(String id, Boot boot, int memory, int cores) {
+        start(id, boot, memory, cores, false);
+    }
+
+    public void start(String id, Boot boot, int memory, int cores, boolean maximalCpu) {
         if (busy) return;
         busy = true;
         cancel = false;
@@ -83,24 +96,30 @@ public final class VmLauncher {
         listener.trace(
                 "INFO", "launch", "Start " + boot + " / " + memory + " MiB / " + cores + " vCPU");
         listener.status("Starting");
-        worker.execute(() -> launch(id, boot, memory, cores));
+        worker.execute(() -> launch(id, boot, memory, cores, maximalCpu));
     }
 
-    public void importIso(String id, Uri source) {
+    public void importIso(String id, Uri source, boolean drivers) {
         if (busy) return;
         busy = true;
-        listener.trace("INFO", "media", "Import requested");
+        listener.trace(
+                "INFO",
+                "media",
+                drivers ? "VirtIO drivers import requested" : "Installer import requested");
         listener.status("Importing installer");
         worker.execute(
                 () -> {
                     try {
                         File profile = profile(id);
                         Files.createDirectories(profile.toPath());
-                        File installer = new File(profile, "installer.iso");
+                        File installer =
+                                new File(profile, drivers ? "virtio-win.iso" : "installer.iso");
                         new VmStorage(context, profile, listener, false)
                                 .importIso(source, installer);
                         listener.trace(
-                                "INFO", "media", "Installer published to private VM storage");
+                                "INFO",
+                                "media",
+                                installer.getName() + " published to private VM storage");
                         try (ParcelFileDescriptor descriptor =
                                 ParcelFileDescriptor.open(
                                         installer, ParcelFileDescriptor.MODE_READ_ONLY)) {
@@ -117,7 +136,7 @@ public final class VmLauncher {
                 });
     }
 
-    private void launch(String id, Boot boot, int memory, int cores) {
+    private void launch(String id, Boot boot, int memory, int cores, boolean maximalCpu) {
         File display = new File(context.getCacheDir(), "fusion-rfb.sock");
         File qmp = new File(context.getCacheDir(), "fusion-qmp.sock");
         try {
@@ -133,57 +152,78 @@ public final class VmLauncher {
             VmStorage storage = new VmStorage(context, profile, listener, boot.vectrasFirmware());
             storage.prepare(boot == Boot.PROBE);
             if (cancel) return;
-            String cpu = boot.vectrasFirmware() ? "max,pauth-impdef=on" : "cortex-a72";
+            String cpu =
+                    boot.windows()
+                            ? Windows11ArmPreset.cpu(maximalCpu)
+                            : boot.vectrasFirmware() ? "max,pauth-impdef=on" : "cortex-a72";
+            String graphics =
+                    boot.windows()
+                            ? Windows11ArmPreset.graphics(
+                                    boot == Boot.WINDOWS_INSTALLER
+                                            || boot == Boot.WINDOWS_DISK_RAMFB)
+                            : "ramfb";
             String acceleration = FusionPolicy.armAcceleration(memory);
             if (boot == Boot.INSTALLER_COMPATIBILITY) {
                 acceleration = acceleration.replace("thread=multi", "thread=single");
             }
-            List<String> args =
-                    new ArrayList<>(
-                            Arrays.asList(
-                                    engine.getPath(),
-                                    "-L",
-                                    storage.resources.getPath(),
-                                    "-machine",
-                                    "virt,gic-version=3",
-                                    "-cpu",
-                                    cpu,
-                                    "-accel",
-                                    acceleration,
-                                    "-smp",
-                                    Integer.toString(cores),
-                                    "-m",
-                                    Integer.toString(memory),
-                                    "-display",
-                                    "none",
-                                    "-device",
-                                    "ramfb",
-                                    "-vnc",
-                                    "unix:" + display,
-                                    "-qmp",
-                                    "unix:" + qmp + ",server=on,wait=off",
-                                    "-serial",
-                                    "stdio",
-                                    "-monitor",
-                                    "none",
-                                    "-nic",
-                                    "none"));
-            if (boot == Boot.PROBE) {
-                args.addAll(Arrays.asList("-kernel", storage.probe.getPath()));
+            QemuArgumentBuilder builder =
+                    new QemuArgumentBuilder(engine)
+                            .option("-L", storage.resources.getPath())
+                            .option("-machine", "virt,gic-version=3")
+                            .option("-cpu", cpu)
+                            .option("-accel", acceleration)
+                            .option("-smp", Integer.toString(cores))
+                            .option("-m", Integer.toString(memory))
+                            .option("-display", "none")
+                            .device(graphics)
+                            .option("-vnc", "unix:" + display)
+                            .option("-qmp", "unix:" + qmp + ",server=on,wait=off")
+                            .option("-serial", "stdio")
+                            .option("-monitor", "none");
+            if (boot.windows()) {
+                builder.option("-netdev", "user,id=windows-net")
+                        .device("virtio-net-pci,netdev=windows-net,romfile=");
             } else {
-                args.addAll(
-                        Arrays.asList(
-                                "-drive",
-                                "if=pflash,unit=0,format=raw,readonly=on,file=" + storage.firmware,
-                                "-drive",
-                                "if=pflash,unit=1,format=raw,file=" + storage.vars,
-                                "-device",
-                                "qemu-xhci,id=usb",
-                                "-device",
-                                "usb-kbd,bus=usb.0",
-                                "-device",
-                                "usb-tablet,bus=usb.0"));
-                configureStorage(args, profile, storage, boot);
+                builder.option("-nic", "none");
+            }
+            if (boot == Boot.PROBE) {
+                builder.option("-kernel", storage.probe.getPath());
+            } else {
+                builder.device("qemu-xhci,id=usb")
+                        .device("usb-kbd,bus=usb.0")
+                        .device("usb-tablet,bus=usb.0");
+                if (boot.windows()) {
+                    QemuImages images = new QemuImages(engine, listener);
+                    images.convert(storage.vars, storage.windowsVariables());
+                    Windows11ArmPreset.addFirmware(builder, storage);
+                    Windows11ArmPreset.addStorage(
+                            builder, profile, images, boot == Boot.WINDOWS_INSTALLER, listener);
+                } else {
+                    builder.drive(
+                                    "if=pflash,unit=0,format=raw,readonly=on,"
+                                            + QemuArgumentBuilder.file(storage.firmware))
+                            .drive(
+                                    "if=pflash,unit=1,format=raw,"
+                                            + QemuArgumentBuilder.file(storage.vars));
+                    configureStorage(builder, profile, storage, boot);
+                }
+            }
+            List<String> args = new ArrayList<>(builder.build());
+            QmpController sessionMonitor = new QmpController(qmp);
+            FusionSnapshotManager snapshotManager =
+                    boot == Boot.WINDOWS_DISK || boot == Boot.WINDOWS_RESTORE
+                            ? new FusionSnapshotManager(
+                                    profile, sessionMonitor, args, engine, storage.firmware)
+                            : null;
+            String restoreTag = null;
+            if (boot == Boot.WINDOWS_RESTORE && snapshotManager != null) {
+                restoreTag = snapshotManager.compatibleTag();
+                if (restoreTag == null) {
+                    listener.trace(
+                            "WARN", "snapshot", "No compatible manifest; performing a cold boot");
+                } else {
+                    args.add("-S");
+                }
             }
             if (cancel) return;
             ProcessBuilder launcher =
@@ -197,11 +237,27 @@ public final class VmLauncher {
                             + cpu
                             + ", "
                             + acceleration
-                            + ", RAM framebuffer and Unix QMP");
+                            + ", "
+                            + graphics
+                            + " and Unix QMP");
             Process child = launcher.start();
             listener.trace("INFO", "process", "QEMU process started");
             process = child;
-            monitor = new QmpController(qmp);
+            if (restoreTag != null && !cancel) {
+                listener.status("Restoring Windows");
+                for (int attempt = 0;
+                        !qmp.exists() && child.isAlive() && !cancel && attempt < 100;
+                        attempt++) {
+                    Thread.sleep(100);
+                }
+                if (!cancel) {
+                    snapshotManager.restore(restoreTag);
+                    sessionMonitor.execute("cont");
+                    listener.trace("INFO", "snapshot", "Restored " + restoreTag);
+                }
+            }
+            snapshots = snapshotManager;
+            monitor = sessionMonitor;
             if (cancel) {
                 VmProcessStop.stop(
                         child, null, (level, message) -> listener.trace(level, "power", message));
@@ -240,6 +296,7 @@ public final class VmLauncher {
                     cancel ? "WARN" : "ERROR", "launch", "VM launch or stream ended: " + error);
         } finally {
             monitor = null;
+            snapshots = null;
             Process child = process;
             if (child != null && child.isAlive()) {
                 listener.trace(
@@ -263,7 +320,8 @@ public final class VmLauncher {
         }
     }
 
-    private void configureStorage(List<String> args, File profile, VmStorage storage, Boot boot)
+    private void configureStorage(
+            QemuArgumentBuilder args, File profile, VmStorage storage, Boot boot)
             throws IOException {
         if (boot == Boot.FIRMWARE) return;
         if (boot == Boot.UEFI_MEDIA_PROBE || boot == Boot.VECTRAS_MEDIA_PROBE) {
@@ -272,9 +330,7 @@ public final class VmLauncher {
             return;
         }
         File disk = new File(profile, "system.qcow2");
-        if (boot == Boot.INSTALLER
-                || boot == Boot.INSTALLER_COMPATIBILITY
-                || boot == Boot.WINDOWS_INSTALLER) {
+        if (boot == Boot.INSTALLER || boot == Boot.INSTALLER_COMPATIBILITY) {
             File iso = new File(profile, "installer.iso");
             if (!iso.isFile()) throw new IOException("Import an ARM64 installer before starting.");
             if (!disk.isFile()) {
@@ -282,39 +338,26 @@ public final class VmLauncher {
                 QcowCreator.create(disk);
             }
             listener.trace("INFO", "storage", "Attaching read-only installer ISO");
-            attachInstaller(args, iso, boot.vectrasFirmware());
+            attachInstaller(args, iso, false);
         }
         if (!disk.isFile())
             throw new IOException("This VM has no system disk. Start with an installer.");
         listener.trace("INFO", "storage", "Attaching QCOW2 system disk through NVMe");
-        // NVMe is available to both the firmware and Windows ARM64 without a VirtIO disk driver.
-        args.addAll(
-                Arrays.asList(
-                        "-drive",
-                        "if=none,id=os,format=qcow2,discard=unmap,file=" + disk,
-                        "-device",
-                        "nvme,drive=os,serial=OSVISION,bootindex=2"));
+        args.drive("if=none,id=os,format=qcow2,discard=unmap," + QemuArgumentBuilder.file(disk))
+                .device("nvme,drive=os,serial=OSVISION,bootindex=2");
     }
 
-    private static void attachInstaller(List<String> args, File iso, boolean usb) {
+    private static void attachInstaller(QemuArgumentBuilder args, File iso, boolean usb) {
         if (usb) {
-            args.addAll(
-                    Arrays.asList(
-                            "-drive",
-                                    "if=none,id=installer,media=cdrom,readonly=on,format=raw,file="
-                                            + iso,
-                            "-device", "nec-usb-xhci,id=installusb",
-                            "-device", "usb-storage,bus=installusb.0,drive=installer,bootindex=1"));
-            return;
+            args.device("nec-usb-xhci,id=installusb");
+            Windows11ArmPreset.addOptical(args, "installer", iso, 1);
+        } else {
+            args.drive(
+                            "if=none,id=installer,media=cdrom,readonly=on,format=raw,"
+                                    + QemuArgumentBuilder.file(iso))
+                    .device("virtio-scsi-pci,id=scsi")
+                    .device("scsi-cd,bus=scsi.0,drive=installer,bootindex=1");
         }
-        args.addAll(
-                Arrays.asList(
-                        "-drive",
-                        "if=none,id=installer,media=cdrom,readonly=on,format=raw,file=" + iso,
-                        "-device",
-                        "virtio-scsi-pci,id=scsi",
-                        "-device",
-                        "scsi-cd,bus=scsi.0,drive=installer,bootindex=1"));
     }
 
     private void validateHardware(int memory, int cores) throws IOException {
@@ -377,6 +420,29 @@ public final class VmLauncher {
                         if ("cont".equals(command)) listener.status("Running");
                     } catch (Exception error) {
                         listener.trace("ERROR", "qmp", command + " failed: " + error);
+                    }
+                });
+    }
+
+    public void saveWindowsSnapshot() {
+        FusionSnapshotManager current = snapshots;
+        if (current == null || cancel) {
+            listener.trace(
+                    "WARN",
+                    "snapshot",
+                    "Start the Windows system disk with VirtIO GPU to save a snapshot");
+            return;
+        }
+        controls.execute(
+                () -> {
+                    if (current != snapshots || cancel) return;
+                    try {
+                        listener.trace(
+                                "INFO", "snapshot", "Saving Windows RAM, disk and UEFI variables");
+                        String saved = current.save();
+                        listener.trace("INFO", "snapshot", "Saved " + saved);
+                    } catch (Exception error) {
+                        listener.trace("ERROR", "snapshot", "Save failed: " + error);
                     }
                 });
     }

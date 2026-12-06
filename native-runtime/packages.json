@@ -347,6 +347,10 @@
     "pool/main/q/qemu-system-aarch64-headless/qemu-system-aarch64-headless_1:11.1.4_aarch64.deb",
     "0bc8b546142793b989cebf49c2d25bd3e8939579769b34a0f938fe39194ee0a9"
   ],
+  "qemu-utils": [
+    "pool/main/q/qemu-utils/qemu-utils_1:11.1.4_aarch64.deb",
+    "b9d1896da6945183d243715c89b480a9ad901019229d4f25254cb75c3dd5158c"
+  ],
   "readline": [
     "pool/main/r/readline/readline_8.3.6_aarch64.deb",
     "616cc73009bc0223f61caed8dd09455714455aa5ea5e180126e2f69c4c775136"

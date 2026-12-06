@@ -16,6 +16,7 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
@@ -24,6 +25,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.vectras.fusion.VmLauncher;
+import com.vectras.fusion.Windows11ArmPreset;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -37,6 +39,7 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
     private static final int TEXT = 0xffeff6fc;
     private static final int MUTED = 0xffa7bed1;
     private static final int PICK_ISO = 11;
+    private static final int PICK_DRIVERS_ISO = 12;
     private final TerminalLog diagnostics = new TerminalLog();
     private SharedPreferences settings;
     private VmLauncher launcher;
@@ -153,7 +156,9 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
         actions.addView(button("Start", this::bootMenu));
         actions.addView(button("Power", this::powerMenu));
         actions.addView(button("Hardware", this::hardwareDialog));
-        actions.addView(button("Install media", this::pickInstaller));
+        actions.addView(button("Install media", () -> pickIso(PICK_ISO)));
+        actions.addView(button("VirtIO drivers", () -> pickIso(PICK_DRIVERS_ISO)));
+        actions.addView(button("Windows settings", this::windowsSettings));
         return horizontal(actions);
     }
 
@@ -203,7 +208,9 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
             "ARM64 installer (compatibility)",
             "Windows 11 ARM64 installer (Vectras)",
             "Windows 11 ARM64 system disk (Vectras)",
-            "Vectras USB boot test"
+            "Vectras USB boot test",
+            "Restore Windows snapshot",
+            "Windows system disk (RAM framebuffer)"
         };
         new AlertDialog.Builder(this)
                 .setTitle("Start virtual machine")
@@ -215,15 +222,21 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
                                     boot == VmLauncher.Boot.PROBE
                                             || boot == VmLauncher.Boot.UEFI_MEDIA_PROBE
                                             || boot == VmLauncher.Boot.VECTRAS_MEDIA_PROBE;
-                            boolean windows =
-                                    boot == VmLauncher.Boot.WINDOWS_INSTALLER
-                                            || boot == VmLauncher.Boot.WINDOWS_DISK;
-                            if (windows) {
-                                launcher.start(
-                                        selected,
-                                        boot,
-                                        Math.max(memory(), 4096),
-                                        Math.max(cores(), 2));
+                            if (boot == VmLauncher.Boot.WINDOWS_RESTORE) {
+                                new AlertDialog.Builder(this)
+                                        .setTitle("Restore Windows snapshot?")
+                                        .setMessage(
+                                                "A compatible snapshot restores both the saved VM"
+                                                    + " state and saved disk contents. Changes"
+                                                    + " since the snapshot will be discarded.")
+                                        .setNegativeButton("Cancel", null)
+                                        .setPositiveButton(
+                                                "Restore", (dialog, which) -> startWindows(boot))
+                                        .show();
+                                return;
+                            }
+                            if (boot.windows()) {
+                                startWindows(boot);
                                 return;
                             }
                             launcher.start(
@@ -233,6 +246,15 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
                                     diagnostic ? 1 : cores());
                         })
                 .show();
+    }
+
+    private void startWindows(VmLauncher.Boot boot) {
+        launcher.start(
+                selected,
+                boot,
+                settings.getInt(selected + ".windowsRam", Windows11ArmPreset.DEFAULT_MEMORY),
+                settings.getInt(selected + ".windowsCpu", Windows11ArmPreset.DEFAULT_CORES),
+                settings.getBoolean(selected + ".windowsMaxCpu", false));
     }
 
     private void powerMenu() {
@@ -280,6 +302,7 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
                         }));
         actions.addView(button("VM status", () -> launcher.command("query-status")));
         actions.addView(button("Storage", () -> launcher.command("query-block")));
+        actions.addView(button("Save Windows snapshot", launcher::saveWindowsSnapshot));
         panel.addView(horizontal(actions));
 
         ScrollView scroll = new ScrollView(this);
@@ -372,20 +395,75 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
         return field;
     }
 
-    private void pickInstaller() {
+    private void windowsSettings() {
+        if (!available()) return;
+        LinearLayout panel = column();
+        panel.setPadding(dp(20), 0, dp(20), 0);
+        EditText ram =
+                number(
+                        panel,
+                        "Memory in MiB",
+                        settings.getInt(
+                                selected + ".windowsRam", Windows11ArmPreset.DEFAULT_MEMORY));
+        EditText cpu =
+                number(
+                        panel,
+                        "Virtual processors",
+                        settings.getInt(
+                                selected + ".windowsCpu", Windows11ArmPreset.DEFAULT_CORES));
+        CheckBox maxCpu = new CheckBox(this);
+        maxCpu.setText("Use max ARM CPU");
+        maxCpu.setChecked(settings.getBoolean(selected + ".windowsMaxCpu", false));
+        panel.addView(maxCpu);
+        new AlertDialog.Builder(this)
+                .setTitle("Windows 11 ARM64 settings")
+                .setView(panel)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton(
+                        "Save",
+                        (dialog, index) -> {
+                            try {
+                                int memory = Integer.parseInt(ram.getText().toString());
+                                int cores = Integer.parseInt(cpu.getText().toString());
+                                if (memory < 4096 || memory > 6144 || cores < 2 || cores > 8) {
+                                    throw new NumberFormatException();
+                                }
+                                settings.edit()
+                                        .putInt(selected + ".windowsRam", memory)
+                                        .putInt(selected + ".windowsCpu", cores)
+                                        .putBoolean(selected + ".windowsMaxCpu", maxCpu.isChecked())
+                                        .apply();
+                            } catch (NumberFormatException error) {
+                                Toast.makeText(
+                                                this,
+                                                "Use 4096–6144 MiB and 2–8 virtual processors.",
+                                                Toast.LENGTH_LONG)
+                                        .show();
+                            }
+                        })
+                .show();
+    }
+
+    private void pickIso(int request) {
         if (!available()) return;
         Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*");
         pick.addCategory(Intent.CATEGORY_OPENABLE);
-        trace("INFO", "media", "Opening installer picker");
-        startActivityForResult(pick, PICK_ISO);
+        trace(
+                "INFO",
+                "media",
+                request == PICK_DRIVERS_ISO
+                        ? "Opening driver ISO picker"
+                        : "Opening installer picker");
+        startActivityForResult(pick, request);
     }
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == PICK_ISO && result == RESULT_OK && data != null && data.getData() != null) {
-            launcher.importIso(selected, data.getData());
-        } else if (request == PICK_ISO) {
+        if (request != PICK_ISO && request != PICK_DRIVERS_ISO) return;
+        if (result == RESULT_OK && data != null && data.getData() != null) {
+            launcher.importIso(selected, data.getData(), request == PICK_DRIVERS_ISO);
+        } else {
             trace("INFO", "media", "Installer selection cancelled");
         }
     }

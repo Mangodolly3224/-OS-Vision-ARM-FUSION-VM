@@ -29,6 +29,12 @@ Refer to the original project license and upstream QEMU, Termux package and EDK 
 
 ## Windows 11 ARM64 preset
 
-Import your Windows 11 ARM64 ISO through **Install media** and choose **Windows 11 ARM64 installer (Vectras)**. This preset uses the original Vectras ARM64 EFI pair and USB optical controller, QEMU's `max` ARM CPU, at least 4096 MiB of RAM, at least two vCPUs, and the profile's NVMe system disk. Firmware variables for the Vectras pair live in a separate file. **Windows 11 ARM64 system disk (Vectras)** uses the same firmware, CPU, and NVMe disk after installation.
+1. Import an official Windows 11 ARM64 ISO through **Install media** and the VirtIO driver ISO through **VirtIO drivers**.
+2. Choose **Start → Windows 11 ARM64 installer (Vectras)**. The preset uses the Vectras firmware and USB media, 4 vCPUs, 4096 MiB RAM, Neoverse N1 under TCG, and an independent thin VirtIO system disk. **Windows settings** controls the CPU model, vCPU count, and memory. The QEMU user-mode network uses the VirtIO adapter.
+3. During Setup, load the ARM64 VirtIO storage driver to make the Windows disk available. Install the ARM64 VirtIO GPU driver before switching to **Windows 11 ARM64 system disk (Vectras)**. **Windows system disk (RAM framebuffer)** is available to boot the same disk while setting up display drivers.
 
-**Vectras USB boot test** exercises the firmware and virtual USB optical path with the bundled ARM64 EFI probe and leaves the installed guest disk untouched. The preset provides the VM boot settings. Windows Setup compatibility and installation on the phone require testing with the actual ISO.
+The Windows preset prepares a writable QCOW2 firmware variables file on first use. **Vectras USB boot test** boots the bundled EFI test program through the same USB controller independently of the Windows ISO and used disk. The ordinary NVMe profiles retain their files.
+
+**Terminal → Save Windows snapshot** saves the latest Windows session booted through the VirtIO GPU system-disk entry. To load it after powering off, choose **Restore Windows snapshot**. A different QEMU binary, firmware, or launch configuration results in a cold boot. The checkpoint includes all mutable guest disk state and loading it rolls those disks back to the saved point.
+
+The five supplied UTM Swift files were used as architectural references for ordered QEMU arguments, Windows media and hardware configuration, and snapshot metadata. The Windows disk uses VirtIO per the Fusion preset. UTM's ARM64 Windows wizard uses NVMe. Windows Setup and installed-driver behavior on the Motorola remain unverified.
