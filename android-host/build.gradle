@@ -2,6 +2,7 @@ plugins { id 'com.android.application' }
 android {
     namespace 'com.osvision.arm'
     compileSdk 35
+    buildFeatures { buildConfig = true }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -10,8 +11,8 @@ android {
         applicationId 'com.osvision.fusion'
         minSdk 26
         targetSdk 34
-        versionCode 601
-        versionName '6.0.1'
+        versionCode 602
+        versionName '6.0.2'
         ndk { abiFilters 'arm64-v8a' }
     }
     packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += ['**/*.so'] } }

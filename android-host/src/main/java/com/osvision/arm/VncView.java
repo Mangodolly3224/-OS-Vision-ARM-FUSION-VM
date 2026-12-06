@@ -51,6 +51,7 @@ public class VncView extends View {
     }
 
     public void connect(File path, Process p) {
+        log.accept("Connecting to local display socket");
         disconnect();
         Session s = new Session();
         current = s;
@@ -129,8 +130,26 @@ public class VncView extends View {
             // 32 bits/pixel, 24-bit depth, little-endian true colour: B G R pad.
             out.write(
                     new byte[] {
-                        0, 0, 0, 0, 32, 24, 0, 1, 0, (byte) 255, 0, (byte) 255, 0, (byte) 255, 16,
-                        8, 0, 0, 0, 0
+                        0,
+                        0,
+                        0,
+                        0,
+                        32,
+                        24,
+                        0,
+                        1,
+                        0,
+                        (byte) 255,
+                        0,
+                        (byte) 255,
+                        0,
+                        (byte) 255,
+                        16,
+                        8,
+                        0,
+                        0,
+                        0,
+                        0
                     });
             // Request Raw (0) and DesktopSize (-223), no optional compressed encodings.
             out.writeByte(2);
@@ -202,7 +221,7 @@ public class VncView extends View {
                 } else throw new IOException("Unknown RFB message: " + type);
             }
         } catch (Exception e) {
-            if (!s.closed) log.accept("Display: " + e.getMessage());
+            if (!s.closed && process.isAlive()) log.accept("Display: " + e);
         } finally {
             s.close();
         }
@@ -263,6 +282,7 @@ public class VncView extends View {
                         for (int k : keys) sendKey(s, k, true);
                         for (int i = keys.length - 1; i >= 0; i--) sendKey(s, keys[i], false);
                     } catch (IOException e) {
+                        if (!s.closed) log.accept("Input: keyboard send failed: " + e);
                         s.close();
                     }
                 });
@@ -307,6 +327,7 @@ public class VncView extends View {
                     try {
                         sendKey(session, symbol, event.getAction() == KeyEvent.ACTION_DOWN);
                     } catch (IOException error) {
+                        if (!session.closed) log.accept("Input: keyboard send failed: " + error);
                         session.close();
                     }
                 });
@@ -362,6 +383,7 @@ public class VncView extends View {
                     try {
                         s.send(packet(5, mask, x, y, 0, 0));
                     } catch (IOException ex) {
+                        if (!s.closed) log.accept("Input: pointer send failed: " + ex);
                         s.close();
                     }
                 });

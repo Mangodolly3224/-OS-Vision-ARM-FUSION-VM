@@ -4,25 +4,28 @@ import android.content.Context;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 
+import org.tukaani.xz.XZInputStream;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
-import org.tukaani.xz.XZInputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 final class VmStorage {
     private final Context context;
+    private final VmLauncher.Listener listener;
     final File firmware;
     final File resources;
     final File probe;
     final File vars;
 
-    VmStorage(Context context, File profile) {
+    VmStorage(Context context, File profile, VmLauncher.Listener listener) {
         this.context = context;
+        this.listener = listener;
         File root = new File(context.getFilesDir(), "runtime-600");
         firmware = new File(root, "code.fd");
         resources = new File(root, "qemu");
@@ -41,10 +44,15 @@ final class VmStorage {
     }
 
     private void asset(String name, File destination, boolean compressed) throws IOException {
-        if (destination.isFile()) return;
+        if (destination.isFile()) {
+            listener.trace("INFO", "assets", "Using prepared " + destination.getName());
+            return;
+        }
+        listener.trace("INFO", "assets", (compressed ? "Decompressing " : "Extracting ") + name);
         try (InputStream input = context.getAssets().open("fusion/" + name);
                 InputStream decoded = compressed ? new XZInputStream(input) : input) {
             copy(decoded, destination);
+            listener.trace("INFO", "assets", "Ready: " + destination.getName());
         }
     }
 
@@ -55,6 +63,12 @@ final class VmStorage {
         try (ParcelFileDescriptor.AutoCloseInputStream input =
                 new ParcelFileDescriptor.AutoCloseInputStream(descriptor)) {
             long size = descriptor.getStatSize();
+            listener.trace(
+                    "INFO",
+                    "media",
+                    size < 0
+                            ? "Copying installer (size unavailable)"
+                            : "Copying installer (" + size + " bytes)");
             if (size >= 0 && size > destination.getParentFile().getUsableSpace()) {
                 throw new IOException("Free storage is smaller than the selected ISO.");
             }
@@ -70,7 +84,11 @@ final class VmStorage {
 
     private void unpackResources() throws IOException {
         File ready = new File(resources, ".complete");
-        if (ready.isFile()) return;
+        if (ready.isFile()) {
+            listener.trace("INFO", "assets", "Using prepared QEMU runtime data");
+            return;
+        }
+        listener.trace("INFO", "assets", "Unpacking QEMU runtime data");
         try (ZipInputStream zip =
                 new ZipInputStream(context.getAssets().open("fusion/qemu-data.zip"))) {
             for (ZipEntry entry; (entry = zip.getNextEntry()) != null; ) {

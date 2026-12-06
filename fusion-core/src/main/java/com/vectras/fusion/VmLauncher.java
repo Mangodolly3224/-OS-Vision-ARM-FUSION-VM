@@ -29,7 +29,7 @@ public final class VmLauncher {
     public interface Listener {
         void status(String status);
 
-        void log(String log);
+        void trace(String level, String source, String message);
 
         void console(File socket, Process process);
     }
@@ -72,6 +72,8 @@ public final class VmLauncher {
         busy = true;
         cancel = false;
         vmActive = true;
+        listener.trace(
+                "INFO", "launch", "Start " + boot + " / " + memory + " MiB / " + cores + " vCPU");
         listener.status("Starting");
         worker.execute(() -> launch(id, boot, memory, cores));
     }
@@ -79,6 +81,7 @@ public final class VmLauncher {
     public void importIso(String id, Uri source) {
         if (busy) return;
         busy = true;
+        listener.trace("INFO", "media", "Import requested");
         listener.status("Importing installer");
         worker.execute(
                 () -> {
@@ -86,17 +89,18 @@ public final class VmLauncher {
                         File profile = profile(id);
                         Files.createDirectories(profile.toPath());
                         File installer = new File(profile, "installer.iso");
-                        new VmStorage(context, profile).importIso(source, installer);
-                        listener.log("Installer ready.");
+                        new VmStorage(context, profile, listener).importIso(source, installer);
+                        listener.trace(
+                                "INFO", "media", "Installer published to private VM storage");
                         try (ParcelFileDescriptor descriptor =
                                 ParcelFileDescriptor.open(
                                         installer, ParcelFileDescriptor.MODE_READ_ONLY)) {
-                            listener.log(IsoProbe.inspect(descriptor));
+                            listener.trace("INFO", "media", IsoProbe.inspect(descriptor));
                         } catch (Exception error) {
-                            listener.log("ISO inspection incomplete: " + error.getMessage());
+                            listener.trace("WARN", "media", "ISO inspection incomplete: " + error);
                         }
                     } catch (Exception error) {
-                        listener.log("Import failed: " + error.getMessage());
+                        listener.trace("ERROR", "media", "Import failed: " + error);
                     } finally {
                         busy = false;
                         listener.status("Powered off");
@@ -108,13 +112,16 @@ public final class VmLauncher {
         File display = new File(context.getCacheDir(), "fusion-rfb.sock");
         File qmp = new File(context.getCacheDir(), "fusion-qmp.sock");
         try {
+            listener.trace("INFO", "launch", "Checking ARM64 QEMU executable");
             File engine = QemuSetupPolicy.engine(context);
             File profile = profile(id);
             Files.createDirectories(profile.toPath());
+            listener.trace(
+                    "INFO", "launch", "Validating memory and CPU and preparing local sockets");
             validateHardware(memory, cores);
             Files.deleteIfExists(display.toPath());
             Files.deleteIfExists(qmp.toPath());
-            VmStorage storage = new VmStorage(context, profile);
+            VmStorage storage = new VmStorage(context, profile, listener);
             storage.prepare(boot == Boot.PROBE);
             if (cancel) return;
             List<String> args =
@@ -169,11 +176,19 @@ public final class VmLauncher {
                     new ProcessBuilder(args).directory(profile).redirectErrorStream(true);
             launcher.environment().put("LD_LIBRARY_PATH", engine.getParent());
             launcher.environment().put("TMPDIR", context.getCacheDir().getPath());
+            listener.trace(
+                    "INFO",
+                    "launch",
+                    "Executing bundled QEMU with ARM virt, Cortex-A72, "
+                            + FusionPolicy.armAcceleration(memory)
+                            + ", RAM framebuffer and Unix QMP");
             Process child = launcher.start();
+            listener.trace("INFO", "process", "QEMU process started");
             process = child;
             monitor = new QmpController(qmp);
             if (cancel) {
-                VmProcessStop.stop(child, null);
+                VmProcessStop.stop(
+                        child, null, (level, message) -> listener.trace(level, "power", message));
             } else {
                 listener.console(display, child);
                 listener.status("Starting guest");
@@ -190,17 +205,23 @@ public final class VmLauncher {
                                     || line.contains("OS Vision UEFI media probe reached entry"))) {
                         listener.status("Probe passed");
                     }
-                    listener.log(line);
+                    listener.trace("OUT", "qemu", line);
                 }
             }
             int exit = child.waitFor();
-            if (exit != 0 && !cancel) listener.log("QEMU exited with status " + exit);
+            listener.trace(
+                    exit != 0 && !cancel ? "ERROR" : "INFO",
+                    "process",
+                    "QEMU exited with status " + exit);
         } catch (Exception error) {
-            if (!cancel) listener.log("VM failed: " + error.getMessage());
+            listener.trace(
+                    cancel ? "WARN" : "ERROR", "launch", "VM launch or stream ended: " + error);
         } finally {
             monitor = null;
             Process child = process;
             if (child != null && child.isAlive()) {
+                listener.trace(
+                        "WARN", "process", "Forcing live QEMU process to exit during cleanup");
                 child.destroyForcibly();
                 boolean interrupted = false;
                 while (child.isAlive()) {
@@ -213,6 +234,7 @@ public final class VmLauncher {
                 if (interrupted) Thread.currentThread().interrupt();
             }
             process = null;
+            listener.trace("INFO", "process", "VM cleanup complete");
             vmActive = false;
             busy = false;
             listener.status("Powered off");
@@ -223,6 +245,7 @@ public final class VmLauncher {
             throws IOException {
         if (boot == Boot.FIRMWARE) return;
         if (boot == Boot.UEFI_MEDIA_PROBE) {
+            listener.trace("INFO", "storage", "Attaching UEFI probe ISO");
             attachInstaller(args, storage.uefiProbe());
             return;
         }
@@ -230,11 +253,16 @@ public final class VmLauncher {
         if (boot == Boot.INSTALLER) {
             File iso = new File(profile, "installer.iso");
             if (!iso.isFile()) throw new IOException("Import an ARM64 installer before starting.");
-            if (!disk.isFile()) QcowCreator.create(disk);
+            if (!disk.isFile()) {
+                listener.trace("INFO", "storage", "Creating 64 GiB thin QCOW2 system disk");
+                QcowCreator.create(disk);
+            }
+            listener.trace("INFO", "storage", "Attaching read-only installer ISO");
             attachInstaller(args, iso);
         }
         if (!disk.isFile())
             throw new IOException("This VM has no system disk. Start with an installer.");
+        listener.trace("INFO", "storage", "Attaching QCOW2 system disk through NVMe");
         // NVMe is available to both the firmware and Windows ARM64 without a VirtIO disk driver.
         args.addAll(
                 Arrays.asList(
@@ -271,21 +299,28 @@ public final class VmLauncher {
     public void command(String command) {
         QmpController current = monitor;
         if (current == null || cancel) {
-            if (vmActive && !cancel) listener.log("VM controls are waiting for QEMU to start.");
+            listener.trace(
+                    "WARN",
+                    "qmp",
+                    command + " unavailable: VM monitor is not ready or is stopping");
             return;
         }
         controls.execute(
                 () -> {
-                    if (current != monitor || cancel) return;
+                    if (current != monitor || cancel) {
+                        listener.trace("WARN", "qmp", command + " skipped: VM session ended");
+                        return;
+                    }
                     try {
-                        listener.log(current.execute(command).toString());
+                        listener.trace("CMD", "qmp", command);
+                        listener.trace("OUT", "qmp", current.execute(command).toString(2));
                         if (cancel) return;
                         if ("system_powerdown".equals(command))
-                            listener.log("Shutdown requested from guest.");
+                            listener.trace("INFO", "qmp", "Shutdown requested from guest");
                         if ("stop".equals(command)) listener.status("Paused");
                         if ("cont".equals(command)) listener.status("Running");
                     } catch (Exception error) {
-                        listener.log("Power command failed: " + error.getMessage());
+                        listener.trace("ERROR", "qmp", command + " failed: " + error);
                     }
                 });
     }
@@ -293,6 +328,7 @@ public final class VmLauncher {
     public void stop() {
         if (!vmActive || cancel) return;
         cancel = true;
+        listener.trace("INFO", "power", "Power off requested");
         listener.status("Powering off");
         Process child = process;
         QmpController current = monitor;
@@ -300,7 +336,9 @@ public final class VmLauncher {
             termination.execute(
                     () ->
                             VmProcessStop.stop(
-                                    child, current == null ? null : () -> current.execute("quit")));
+                                    child,
+                                    current == null ? null : () -> current.execute("quit"),
+                                    (level, message) -> listener.trace(level, "power", message)));
         }
     }
 

@@ -37,7 +37,7 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
     private static final int TEXT = 0xffeff6fc;
     private static final int MUTED = 0xffa7bed1;
     private static final int PICK_ISO = 11;
-    private final StringBuilder diagnostics = new StringBuilder();
+    private final TerminalLog diagnostics = new TerminalLog();
     private SharedPreferences settings;
     private VmLauncher launcher;
     private VncView console;
@@ -46,8 +46,8 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
     private TextView state;
     private Button powerOff;
     private TextView hardware;
-    private TextView logs;
-    private ScrollView logPanel;
+    private AlertDialog terminal;
+    private TextView logView;
     private String selected;
     private boolean disposed;
 
@@ -57,7 +57,24 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
         settings = getSharedPreferences("machines", MODE_PRIVATE);
         selected = settings.getString("active", "default");
         launcher = new VmLauncher(this, this);
-        console = new VncView(this, this::log);
+        console =
+                new VncView(
+                        this,
+                        message ->
+                                trace(
+                                        message.startsWith("Display:")
+                                                        || message.startsWith("Input:")
+                                                ? "ERROR"
+                                                : "INFO",
+                                        "console",
+                                        message));
+        trace(
+                "INFO",
+                "app",
+                "OS Vision Fusion "
+                        + BuildConfig.VERSION_NAME
+                        + " / Android API "
+                        + android.os.Build.VERSION.SDK_INT);
         buildWorkspace();
     }
 
@@ -124,13 +141,6 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
         workstation.addView(console, new LinearLayout.LayoutParams(-1, 0, 1));
         workstation.addView(inputBar());
 
-        logPanel = new ScrollView(this);
-        logs = label("", 12, MUTED);
-        logs.setTypeface(Typeface.MONOSPACE);
-        logs.setTextIsSelectable(true);
-        logPanel.addView(logs);
-        workstation.addView(logPanel, new LinearLayout.LayoutParams(-1, dp(110)));
-        logPanel.setVisibility(View.GONE);
         refreshMachine();
         updateLibraryVisibility();
         setContentView(root);
@@ -138,12 +148,12 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
 
     private View toolbar() {
         LinearLayout actions = row();
+        actions.addView(button("Terminal", this::showTerminal));
         actions.addView(button("Library", this::chooseMachine));
         actions.addView(button("Start", this::bootMenu));
         actions.addView(button("Power", this::powerMenu));
         actions.addView(button("Hardware", this::hardwareDialog));
         actions.addView(button("Install media", this::pickInstaller));
-        actions.addView(button("Diagnostics", this::diagnosticsMenu));
         return horizontal(actions);
     }
 
@@ -195,8 +205,6 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
                         choices,
                         (d, i) -> {
                             VmLauncher.Boot boot = VmLauncher.Boot.values()[i];
-                            diagnostics.setLength(0);
-                            logs.setText("");
                             boolean diagnostic =
                                     boot == VmLauncher.Boot.PROBE
                                             || boot == VmLauncher.Boot.UEFI_MEDIA_PROBE;
@@ -237,38 +245,66 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
                 .show();
     }
 
-    private void diagnosticsMenu() {
-        String toggle = logPanel.getVisibility() == View.VISIBLE ? "Hide log" : "Show log";
-        String[] options = {toggle, "Copy log", "Check VM status", "List storage devices"};
-        new AlertDialog.Builder(this)
-                .setTitle("Diagnostics")
-                .setItems(
-                        options,
-                        (dialog, index) -> {
-                            if (index == 0) {
-                                logPanel.setVisibility(
-                                        logPanel.getVisibility() == View.VISIBLE
-                                                ? View.GONE
-                                                : View.VISIBLE);
-                            } else if (index == 1) {
-                                getSystemService(ClipboardManager.class)
-                                        .setPrimaryClip(
-                                                ClipData.newPlainText(
-                                                        "Fusion diagnostics",
-                                                        diagnostics.toString()));
-                                Toast.makeText(this, "Log copied", Toast.LENGTH_SHORT).show();
-                            } else if (launcher.vmActive()) {
-                                logPanel.setVisibility(View.VISIBLE);
-                                launcher.command(index == 2 ? "query-status" : "query-block");
-                            } else {
-                                Toast.makeText(
-                                                this,
-                                                "Start a virtual machine first.",
-                                                Toast.LENGTH_SHORT)
-                                        .show();
-                            }
-                        })
-                .show();
+    private void showTerminal() {
+        if (terminal != null) return;
+        LinearLayout panel = column();
+        panel.setBackgroundColor(0xff0c141a);
+        LinearLayout actions = row();
+        actions.addView(
+                button(
+                        "Copy log",
+                        () -> {
+                            getSystemService(ClipboardManager.class)
+                                    .setPrimaryClip(
+                                            ClipData.newPlainText(
+                                                    "Fusion terminal log", diagnostics.copy()));
+                            Toast.makeText(this, "Log copied", Toast.LENGTH_SHORT).show();
+                        }));
+        actions.addView(button("VM status", () -> launcher.command("query-status")));
+        actions.addView(button("Storage", () -> launcher.command("query-block")));
+        panel.addView(horizontal(actions));
+
+        ScrollView scroll = new ScrollView(this);
+        TextView output = label("", 12, 0xffc8ebd6);
+        output.setGravity(Gravity.START | Gravity.TOP);
+        output.setTypeface(Typeface.MONOSPACE);
+        output.setTextIsSelectable(true);
+        output.setPadding(dp(12), dp(8), dp(12), dp(8));
+        scroll.addView(output);
+        int height = getResources().getDisplayMetrics().heightPixels;
+        panel.addView(scroll, new LinearLayout.LayoutParams(-1, height / 2));
+
+        AlertDialog dialog =
+                new AlertDialog.Builder(this)
+                        .setTitle("Terminal log")
+                        .setView(panel)
+                        .setNegativeButton("Close", null)
+                        .create();
+        terminal = dialog;
+        logView = output;
+        dialog.setOnDismissListener(
+                ignored -> {
+                    terminal = null;
+                    logView = null;
+                });
+        dialog.show();
+        output.post(
+                new Runnable() {
+                    private long displayed = -1;
+
+                    @Override
+                    public void run() {
+                        if (logView != output) return;
+                        long revision = diagnostics.revision();
+                        if (revision != displayed && !output.hasSelection()) {
+                            boolean following = displayed < 0 || !scroll.canScrollVertically(1);
+                            output.setText(diagnostics.copy());
+                            displayed = revision;
+                            if (following) scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+                        }
+                        output.postDelayed(this, 250);
+                    }
+                });
     }
 
     private void hardwareDialog() {
@@ -293,6 +329,10 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
                                         .putInt(selected + ".ram", mib)
                                         .putInt(selected + ".cpu", cpu)
                                         .apply();
+                                trace(
+                                        "INFO",
+                                        "profile",
+                                        "Hardware saved: " + mib + " MiB, " + cpu + " vCPU");
                                 refreshMachine();
                             } catch (NumberFormatException error) {
                                 Toast.makeText(
@@ -318,6 +358,7 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
         if (!available()) return;
         Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*");
         pick.addCategory(Intent.CATEGORY_OPENABLE);
+        trace("INFO", "media", "Opening installer picker");
         startActivityForResult(pick, PICK_ISO);
     }
 
@@ -326,6 +367,8 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
         super.onActivityResult(request, result, data);
         if (request == PICK_ISO && result == RESULT_OK && data != null && data.getData() != null) {
             launcher.importIso(selected, data.getData());
+        } else if (request == PICK_ISO) {
+            trace("INFO", "media", "Installer selection cancelled");
         }
     }
 
@@ -388,6 +431,7 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
                                     .putStringSet("ids", ids)
                                     .putString(id + ".name", name.isEmpty() ? "ARM64 VM" : name)
                                     .apply();
+                            trace("INFO", "profile", "Virtual machine created");
                             select(id);
                         })
                 .show();
@@ -403,6 +447,7 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
     private void select(String id) {
         if (!available()) return;
         selected = id;
+        trace("INFO", "profile", "Virtual machine selected");
         settings.edit().putString("active", id).apply();
         refreshMachine();
     }
@@ -434,12 +479,14 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
 
     private boolean available() {
         if (!launcher.busy()) return true;
+        trace("WARN", "app", "Action unavailable while the VM or media import is active");
         Toast.makeText(this, "Power off the current VM first.", Toast.LENGTH_SHORT).show();
         return false;
     }
 
     @Override
     public void status(String text) {
+        trace("INFO", "state", text);
         runOnUiThread(
                 () -> {
                     if (disposed) return;
@@ -451,20 +498,8 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
     }
 
     @Override
-    public void log(String text) {
-        runOnUiThread(
-                () -> {
-                    if (disposed) return;
-                    diagnostics.append(text).append('\n');
-                    if (diagnostics.length() > 12000)
-                        diagnostics.delete(0, diagnostics.length() - 12000);
-                    logs.setText(diagnostics);
-                    if (text.startsWith("VM failed")
-                            || text.startsWith("Import failed")
-                            || text.startsWith("QEMU exited")) {
-                        logPanel.setVisibility(View.VISIBLE);
-                    }
-                });
+    public void trace(String level, String source, String message) {
+        diagnostics.append(level, source, message);
     }
 
     @Override
@@ -489,6 +524,7 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
     @Override
     protected void onDestroy() {
         disposed = true;
+        if (terminal != null) terminal.dismiss();
         if (console != null) console.dispose();
         if (launcher != null) launcher.close();
         super.onDestroy();
