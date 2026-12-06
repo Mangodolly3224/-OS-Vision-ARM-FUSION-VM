@@ -38,7 +38,9 @@ public final class VmLauncher {
     private final Listener listener;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ExecutorService controls = Executors.newSingleThreadExecutor();
+    private final ExecutorService termination = Executors.newSingleThreadExecutor();
     private volatile Process process;
+    private volatile boolean vmActive;
     private volatile boolean busy;
     private volatile boolean cancel;
     private volatile QmpController monitor;
@@ -52,6 +54,14 @@ public final class VmLauncher {
         return busy;
     }
 
+    public boolean vmActive() {
+        return vmActive;
+    }
+
+    public boolean poweringOff() {
+        return vmActive && cancel;
+    }
+
     public File profile(String id) {
         if (!id.matches("[a-zA-Z0-9-]+")) throw new IllegalArgumentException("Invalid VM ID");
         return new File(context.getFilesDir(), "machines/" + id);
@@ -61,6 +71,7 @@ public final class VmLauncher {
         if (busy) return;
         busy = true;
         cancel = false;
+        vmActive = true;
         listener.status("Starting");
         worker.execute(() -> launch(id, boot, memory, cores));
     }
@@ -105,6 +116,7 @@ public final class VmLauncher {
             Files.deleteIfExists(qmp.toPath());
             VmStorage storage = new VmStorage(context, profile);
             storage.prepare(boot == Boot.PROBE);
+            if (cancel) return;
             List<String> args =
                     new ArrayList<>(
                             Arrays.asList(
@@ -159,18 +171,23 @@ public final class VmLauncher {
             launcher.environment().put("TMPDIR", context.getCacheDir().getPath());
             Process child = launcher.start();
             process = child;
-            if (cancel) child.destroy();
             monitor = new QmpController(qmp);
-            listener.console(display, child);
-            listener.status("Starting guest");
+            if (cancel) {
+                VmProcessStop.stop(child, null);
+            } else {
+                listener.console(display, child);
+                listener.status("Starting guest");
+            }
             try (BufferedReader output =
                     new BufferedReader(
                             new InputStreamReader(
                                     child.getInputStream(), StandardCharsets.UTF_8))) {
                 for (String line; (line = output.readLine()) != null; ) {
-                    if (line.contains("UEFI Interactive Shell")) listener.status("UEFI shell");
-                    if (line.contains("Bare metal ARM64 CPU test reached UART")
-                            || line.contains("OS Vision UEFI media probe reached entry")) {
+                    if (!cancel && line.contains("UEFI Interactive Shell"))
+                        listener.status("UEFI shell");
+                    if (!cancel
+                            && (line.contains("Bare metal ARM64 CPU test reached UART")
+                                    || line.contains("OS Vision UEFI media probe reached entry"))) {
                         listener.status("Probe passed");
                     }
                     listener.log(line);
@@ -179,12 +196,24 @@ public final class VmLauncher {
             int exit = child.waitFor();
             if (exit != 0 && !cancel) listener.log("QEMU exited with status " + exit);
         } catch (Exception error) {
-            listener.log("VM failed: " + error.getMessage());
+            if (!cancel) listener.log("VM failed: " + error.getMessage());
         } finally {
             monitor = null;
             Process child = process;
-            if (child != null && child.isAlive()) child.destroyForcibly();
+            if (child != null && child.isAlive()) {
+                child.destroyForcibly();
+                boolean interrupted = false;
+                while (child.isAlive()) {
+                    try {
+                        child.waitFor();
+                    } catch (InterruptedException error) {
+                        interrupted = true;
+                    }
+                }
+                if (interrupted) Thread.currentThread().interrupt();
+            }
             process = null;
+            vmActive = false;
             busy = false;
             listener.status("Powered off");
         }
@@ -241,12 +270,18 @@ public final class VmLauncher {
 
     public void command(String command) {
         QmpController current = monitor;
-        if (current == null) return;
+        if (current == null || cancel) {
+            if (vmActive && !cancel) listener.log("VM controls are waiting for QEMU to start.");
+            return;
+        }
         controls.execute(
                 () -> {
-                    if (current != monitor) return;
+                    if (current != monitor || cancel) return;
                     try {
                         listener.log(current.execute(command).toString());
+                        if (cancel) return;
+                        if ("system_powerdown".equals(command))
+                            listener.log("Shutdown requested from guest.");
                         if ("stop".equals(command)) listener.status("Paused");
                         if ("cont".equals(command)) listener.status("Running");
                     } catch (Exception error) {
@@ -256,14 +291,24 @@ public final class VmLauncher {
     }
 
     public void stop() {
+        if (!vmActive || cancel) return;
         cancel = true;
+        listener.status("Powering off");
         Process child = process;
-        if (child != null) child.destroy();
+        QmpController current = monitor;
+        if (child != null) {
+            termination.execute(
+                    () ->
+                            VmProcessStop.stop(
+                                    child, current == null ? null : () -> current.execute("quit")));
+        }
     }
 
     public void close() {
         stop();
-        worker.shutdownNow();
+        if (vmActive) worker.shutdown();
+        else worker.shutdownNow();
         controls.shutdownNow();
+        termination.shutdown();
     }
 }

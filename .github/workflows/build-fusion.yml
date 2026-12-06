@@ -2,7 +2,7 @@ name: OS Vision Fusion 6.0
 
 on:
   push:
-    branches: [fusion/6.0-monorepo, fusion-restructure]
+    branches: [fusion/6.0-monorepo, fusion-restructure, fusion-power-controls]
   pull_request:
   workflow_dispatch:
 
@@ -74,14 +74,14 @@ jobs:
         run: ./gradlew :android-host:assembleDebug
       - name: Verify APK
         run: |
-          cp android-host/build/outputs/apk/debug/android-host-debug.apk OS-Vision-Fusion-6.0-arm64.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose OS-Vision-Fusion-6.0-arm64.apk
-          python3 scripts/verify-apk.py OS-Vision-Fusion-6.0-arm64.apk
-          sha256sum OS-Vision-Fusion-6.0-arm64.apk > OS-Vision-Fusion-6.0-arm64.apk.sha256
+          cp android-host/build/outputs/apk/debug/android-host-debug.apk OS-Vision-Fusion-6.0.1-arm64.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose OS-Vision-Fusion-6.0.1-arm64.apk
+          python3 scripts/verify-apk.py OS-Vision-Fusion-6.0.1-arm64.apk
+          sha256sum OS-Vision-Fusion-6.0.1-arm64.apk > OS-Vision-Fusion-6.0.1-arm64.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: OS-Vision-Fusion-6.0-arm64
+          name: OS-Vision-Fusion-6.0.1-arm64
           path: |
-            OS-Vision-Fusion-6.0-arm64.apk
-            OS-Vision-Fusion-6.0-arm64.apk.sha256
+            OS-Vision-Fusion-6.0.1-arm64.apk
+            OS-Vision-Fusion-6.0.1-arm64.apk.sha256
           if-no-files-found: error
