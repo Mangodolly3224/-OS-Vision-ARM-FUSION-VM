@@ -7,7 +7,7 @@ public final class VmProcessStopTest {
     public static void main(String[] args) throws Exception {
         Process cooperative = new ProcessBuilder("sleep", "30").start();
         try {
-            VmProcessStop.stop(cooperative, cooperative::destroy);
+            VmProcessStop.stop(cooperative, cooperative::destroy, (level, message) -> {});
             assertExited(cooperative);
         } finally {
             cooperative.destroyForcibly();
@@ -23,7 +23,8 @@ public final class VmProcessStopTest {
                     stubborn,
                     () -> {
                         throw new IOException("QMP unavailable");
-                    });
+                    },
+                    (level, message) -> {});
             assertExited(stubborn);
             if (stubborn.exitValue() != 137) {
                 throw new AssertionError("Expected SIGKILL, got " + stubborn.exitValue());

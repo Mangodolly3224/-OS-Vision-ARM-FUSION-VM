@@ -16,3 +16,5 @@ test:
 	java -cp guest-os/build/tests PolicyTest
 	javac -d guest-os/build/tests fusion-core/src/main/java/com/vectras/fusion/VmProcessStop.java fusion-tests/VmProcessStopTest.java
 	java -cp guest-os/build/tests com.vectras.fusion.VmProcessStopTest
+	javac -d guest-os/build/tests android-host/src/main/java/com/osvision/arm/TerminalLog.java fusion-tests/TerminalLogTest.java
+	java -cp guest-os/build/tests com.osvision.arm.TerminalLogTest
