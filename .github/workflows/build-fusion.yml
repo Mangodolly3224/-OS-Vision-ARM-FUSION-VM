@@ -1,0 +1,70 @@
+name: OS Vision Fusion 6.0
+
+on:
+  push:
+    branches: [fusion/6.0-monorepo]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-guest:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install guest toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y binutils-aarch64-linux-gnu qemu-efi-aarch64 qemu-system-arm lld mtools xorriso
+      - run: make guest
+      - run: python3 scripts/smoke-guest.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fusion-guest-assets
+          path: guest-os/build/assets/
+          if-no-files-found: error
+
+  build-host:
+    needs: build-guest
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: fusion-guest-assets
+          path: guest-os/build/assets/
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/cache@v4
+        with:
+          path: native-runtime/build/downloads
+          key: fusion-qemu-${{ hashFiles('native-runtime/packages.json') }}
+      - name: Package executable ARM64 QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y patchelf
+          make runtime
+      - run: make test
+      - name: Build signed sideload APK
+        run: ./gradlew :fusion-core:testDebugUnitTest :android-host:assembleDebug
+      - name: Verify APK
+        run: |
+          cp android-host/build/outputs/apk/debug/android-host-debug.apk OS-Vision-Fusion-6.0-arm64.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose OS-Vision-Fusion-6.0-arm64.apk
+          unzip -Z1 OS-Vision-Fusion-6.0-arm64.apk | grep -Fx lib/arm64-v8a/libqemuengine.so
+          sha256sum OS-Vision-Fusion-6.0-arm64.apk > OS-Vision-Fusion-6.0-arm64.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OS-Vision-Fusion-6.0-arm64
+          path: |
+            OS-Vision-Fusion-6.0-arm64.apk
+            OS-Vision-Fusion-6.0-arm64.apk.sha256
+          if-no-files-found: error

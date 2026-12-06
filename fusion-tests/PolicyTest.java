@@ -1,4 +1,4 @@
-import com.vectras.vm.FusionPolicy;
+import com.vectras.fusion.FusionPolicy;
 public class PolicyTest {
  public static void main(String[] args) {
   if(FusionPolicy.autoMemory(1999)!=1599 || FusionPolicy.autoMemory(-1)!=128 || FusionPolicy.autoMemory(Integer.MAX_VALUE)!=6144) throw new AssertionError();

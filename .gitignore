@@ -90,3 +90,8 @@ README.html
 >>>>>>> c0dd0c334c2b69978b5e8f1c99558db65ea2f721
 
 *.jks
+
+/guest-os/build/
+/native-runtime/build/
+/android-host/build/
+/fusion-core/build/

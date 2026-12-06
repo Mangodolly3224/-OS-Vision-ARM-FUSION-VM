@@ -1,6 +1,8 @@
-plugins {
-    id "org.gradle.toolchains.foojay-resolver-convention" version "1.0.0"
+pluginManagement {
+    repositories { google(); mavenCentral(); gradlePluginPortal() }
 }
-rootProject.name = "Vectras VM"
-
-include ':app', ':terminal-emulator', ':terminal-view', ':shell-loader:stub', ':shell-loader'
+dependencyResolutionManagement {
+    repositories { google(); mavenCentral() }
+}
+rootProject.name = 'OS Vision Fusion'
+include ':fusion-core', ':android-host'
