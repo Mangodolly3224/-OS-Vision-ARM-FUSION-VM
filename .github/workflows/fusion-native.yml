@@ -131,8 +131,8 @@ jobs:
                   applicationId 'org.osvision.fusionnative'
                   minSdk 26
                   targetSdk 35
-                  versionCode 300
-                  versionName '3.0-native-dev'
+                  versionCode 301
+                  versionName '3.1-recovery-dev'
                   ndk { abiFilters 'arm64-v8a' }
               }
               packaging { jniLibs { useLegacyPackaging = true } }
@@ -177,7 +177,7 @@ jobs:
               private TextView status;
               private EditText ram, cores, keyboard;
               private Button select, start, stop;
-              private CheckBox bootISO;
+              private CheckBox bootISO, alternateGraphics, firmwareOnly, safeMode;
               private LinearLayout settings;
               private VncView screen;
               private volatile Process vm;
@@ -236,18 +236,21 @@ jobs:
                   small(bar,"Settings",()->settings.setVisibility(settings.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
                   stop=small(bar,"Stop VM",()->{stopRequested=true;Process p=vm;if(p!=null)p.destroy();log("Stop requested");});
                   ScrollView settingsScroll=new ScrollView(this); settings=new LinearLayout(this);settings.setOrientation(LinearLayout.VERTICAL);settingsScroll.addView(settings);
-                  root.addView(settingsScroll,new LinearLayout.LayoutParams(-1,dp(212)));
+                  root.addView(settingsScroll,new LinearLayout.LayoutParams(-1,dp(300)));
                   label(settings,"Memory (MB) / virtual CPUs",13);
                   LinearLayout numbers=row(settings);ram=number(numbers,"RAM MB","2048");cores=number(numbers,"CPUs","2");
                   bootISO=new CheckBox(this);bootISO.setTextColor(FG);bootISO.setText("Attach installer ISO");bootISO.setChecked(true);settings.addView(bootISO);
+                  alternateGraphics=new CheckBox(this);alternateGraphics.setText("Use virtio GPU instead of RAM framebuffer");settings.addView(alternateGraphics);
+                  firmwareOnly=new CheckBox(this);firmwareOnly.setText("Firmware test only (no disks)");settings.addView(firmwareOnly);
+                  safeMode=new CheckBox(this);safeMode.setText("Safe boot: single-thread TCG");safeMode.setChecked(true);settings.addView(safeMode);
                   select=button(settings,"Select or replace ARM64 ISO",()->{
                       Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,100);
                   });
                   start=button(settings,"Start virtual machine",()->{
                       if(running||importing)return;
-                      String m=ram.getText().toString(),c=cores.getText().toString();boolean attach=bootISO.isChecked();
+                      String m=ram.getText().toString(),c=cores.getText().toString();boolean attach=bootISO.isChecked(),gpu=alternateGraphics.isChecked(),test=firmwareOnly.isChecked(),safe=safeMode.isChecked();
                       running=true;stopRequested=false;refresh();settings.setVisibility(View.GONE);settingsScroll.getLayoutParams().height=dp(1);settingsScroll.requestLayout();
-                      worker.execute(()->launch(m,c,attach));
+                      worker.execute(()->launch(m,c,attach,gpu,test,safe));
                   });
                   bar.getChildAt(0).setOnClickListener(v->{boolean show=settings.getVisibility()!=View.VISIBLE;settings.setVisibility(show?View.VISIBLE:View.GONE);settingsScroll.getLayoutParams().height=show?dp(212):dp(1);settingsScroll.requestLayout();});
                   button(settings,"Test native QEMU engine",()->new Thread(()->{
@@ -299,19 +302,21 @@ jobs:
                   if(!firmware.isFile())copy(getAssets().open("uefi.fd"),firmware);
               }
               private void readOutput(Process p)throws Exception{try(BufferedReader r=new BufferedReader(new InputStreamReader(p.getInputStream()))){String s;while((s=r.readLine())!=null)log(s);}log("Process exit code: "+p.waitFor());}
-              private void launch(String m,String c,boolean attach){
+              private void launch(String m,String c,boolean attach,boolean gpu,boolean test,boolean safe){
                   try{
                       int memory=Integer.parseInt(m),cpu=Integer.parseInt(c);if(memory<1024||memory>8192||cpu<1||cpu>8)throw new IOException("RAM 1024-8192; CPUs 1-8");
-                      if(attach&&!iso.isFile())throw new IOException("Import ISO first");
+                      if(!test&&attach&&!iso.isFile())throw new IOException("Import ISO first");
                       prepareRuntime();if(stopRequested)return;
-                      if(!disk.exists()){if(!attach)throw new IOException("No installed disk; attach an ISO first");try(RandomAccessFile f=new RandomAccessFile(disk,"rw")){f.setLength(64L*1024*1024*1024);}}
+                      if(!test&&!disk.exists()){if(!attach)throw new IOException("No installed disk; attach an ISO first");try(RandomAccessFile f=new RandomAccessFile(disk,"rw")){f.setLength(64L*1024*1024*1024);}}
                       socket.delete();
                       ArrayList<String> a=new ArrayList<>(Arrays.asList(engine(),"-L",resources.getAbsolutePath(),"-k","en-us",
-                          "-machine","virt","-accel","tcg,thread=multi,tb-size=64","-cpu","max","-smp",String.valueOf(cpu),"-m",String.valueOf(memory),"-bios",firmware.getAbsolutePath(),
-                          "-drive","if=none,id=os,format=raw,file="+disk,"-device","nvme,drive=os,serial=OSVISION,bootindex=2",
-                          "-device","qemu-xhci","-device","usb-kbd","-device","usb-tablet","-device","ramfb",
-                          "-display","none","-vnc","unix:"+socket.getAbsolutePath(),"-nic","none","-serial","stdio","-monitor","none"));
-                      if(attach){a.addAll(Arrays.asList("-drive","if=none,id=cd,media=cdrom,readonly=on,file="+iso,"-device","usb-storage,drive=cd,bootindex=1"));}
+                          "-machine","virt,gic-version=3","-accel",safe?"tcg,thread=single,tb-size=32":"tcg,thread=multi,tb-size=64","-cpu","max","-smp",String.valueOf(cpu),"-m",String.valueOf(memory),"-bios",firmware.getAbsolutePath(),
+                          
+                          "-device","qemu-xhci","-device","usb-kbd","-device","usb-tablet","-device",gpu?"virtio-gpu-pci":"ramfb",
+                          "-display","none","-vnc","unix:"+socket.getAbsolutePath(),"-nic","none","-serial","stdio","-monitor","none","-boot","menu=on"));
+                      if(!test)a.addAll(Arrays.asList("-drive","if=none,id=os,format=raw,file="+disk,"-device","nvme,drive=os,serial=OSVISION,bootindex=2"));
+                      log("Boot mode: "+(test?"firmware only":"normal")+"; GPU: "+(gpu?"virtio":"ramfb")+"; TCG: "+(safe?"single":"multi"));
+                      if(attach&&!test){a.addAll(Arrays.asList("-drive","if=none,id=cd,media=cdrom,readonly=on,file="+iso,"-device","usb-storage,drive=cd,bootindex=1"));}
                       vm=process(a.toArray(new String[0])).start();if(stopRequested){vm.destroy();return;}
                       log("QEMU process launched; connecting private VNC display...");screen.connect(socket,vm);
                       readOutput(vm);
@@ -478,11 +483,11 @@ jobs:
       - name: Verify and prepare APK
         run: |
           mkdir -p output
-          cp fusion-native/app/build/outputs/apk/debug/app-debug.apk output/OS-Vision-Fusion-3.0-native-dev.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose output/OS-Vision-Fusion-3.0-native-dev.apk
+          cp fusion-native/app/build/outputs/apk/debug/app-debug.apk output/OS-Vision-Fusion-3.1-recovery-dev.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose output/OS-Vision-Fusion-3.1-recovery-dev.apk
           python3 <<'PY'
           from zipfile import ZipFile
-          with ZipFile('output/OS-Vision-Fusion-3.0-native-dev.apk') as z:
+          with ZipFile('output/OS-Vision-Fusion-3.1-recovery-dev.apk') as z:
               assert 'lib/arm64-v8a/libqemuengine.so' in z.namelist()
               assert 'assets/qemu-data.zip' in z.namelist()
               assert 'assets/uefi.fd' in z.namelist()
@@ -490,6 +495,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: OS-Vision-Fusion-3.0-native-dev
+          name: OS-Vision-Fusion-3.1-recovery-dev
           path: output/*.apk
           if-no-files-found: error
