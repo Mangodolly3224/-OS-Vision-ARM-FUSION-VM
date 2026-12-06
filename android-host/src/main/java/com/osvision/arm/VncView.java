@@ -273,6 +273,18 @@ public class VncView extends View {
         combo(new int[] {sym});
     }
 
+    /** Translate US shifted punctuation to a physical Shift chord for the firmware keyboard. */
+    public void typeCharacter(int character) {
+        String shifted = "~!@#$%^&*()_+{}|:\"<>?";
+        String base = "`1234567890-=[]\\;',./";
+        int index = shifted.indexOf(character);
+        if (index >= 0) {
+            combo(new int[] {0xffe1, base.charAt(index)});
+        } else {
+            tapKey(character <= 255 ? character : 0x01000000 | character);
+        }
+    }
+
     public void combo(int[] keys) {
         Session s = current;
         if (s == null || s.closed) return;

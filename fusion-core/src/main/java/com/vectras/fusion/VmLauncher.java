@@ -23,7 +23,8 @@ public final class VmLauncher {
         INSTALLER,
         FIRMWARE,
         PROBE,
-        UEFI_MEDIA_PROBE
+        UEFI_MEDIA_PROBE,
+        INSTALLER_COMPATIBILITY
     }
 
     public interface Listener {
@@ -124,6 +125,10 @@ public final class VmLauncher {
             VmStorage storage = new VmStorage(context, profile, listener);
             storage.prepare(boot == Boot.PROBE);
             if (cancel) return;
+            String acceleration = FusionPolicy.armAcceleration(memory);
+            if (boot == Boot.INSTALLER_COMPATIBILITY) {
+                acceleration = acceleration.replace("thread=multi", "thread=single");
+            }
             List<String> args =
                     new ArrayList<>(
                             Arrays.asList(
@@ -135,7 +140,7 @@ public final class VmLauncher {
                                     "-cpu",
                                     "cortex-a72",
                                     "-accel",
-                                    FusionPolicy.armAcceleration(memory),
+                                    acceleration,
                                     "-smp",
                                     Integer.toString(cores),
                                     "-m",
@@ -180,7 +185,7 @@ public final class VmLauncher {
                     "INFO",
                     "launch",
                     "Executing bundled QEMU with ARM virt, Cortex-A72, "
-                            + FusionPolicy.armAcceleration(memory)
+                            + acceleration
                             + ", RAM framebuffer and Unix QMP");
             Process child = launcher.start();
             listener.trace("INFO", "process", "QEMU process started");
@@ -198,8 +203,14 @@ public final class VmLauncher {
                             new InputStreamReader(
                                     child.getInputStream(), StandardCharsets.UTF_8))) {
                 for (String line; (line = output.readLine()) != null; ) {
-                    if (!cancel && line.contains("UEFI Interactive Shell"))
-                        listener.status("UEFI shell");
+                    if (!cancel) {
+                        if (line.contains("UEFI Interactive Shell")) listener.status("UEFI shell");
+                        if (line.contains("QEMU CD-ROM")) {
+                            if (line.contains("failed to")) listener.status("CD boot failed");
+                            else if (line.contains("BdsDxe: starting"))
+                                listener.status("Starting from CD");
+                        }
+                    }
                     if (!cancel
                             && (line.contains("Bare metal ARM64 CPU test reached UART")
                                     || line.contains("OS Vision UEFI media probe reached entry"))) {
@@ -250,7 +261,7 @@ public final class VmLauncher {
             return;
         }
         File disk = new File(profile, "system.qcow2");
-        if (boot == Boot.INSTALLER) {
+        if (boot == Boot.INSTALLER || boot == Boot.INSTALLER_COMPATIBILITY) {
             File iso = new File(profile, "installer.iso");
             if (!iso.isFile()) throw new IOException("Import an ARM64 installer before starting.");
             if (!disk.isFile()) {
@@ -296,7 +307,25 @@ public final class VmLauncher {
         }
     }
 
+    public void pressEnter() {
+        try {
+            org.json.JSONObject key =
+                    new org.json.JSONObject().put("type", "qcode").put("data", "ret");
+            org.json.JSONObject arguments =
+                    new org.json.JSONObject()
+                            .put("keys", new org.json.JSONArray().put(key))
+                            .put("hold-time", 180);
+            command("send-key", arguments);
+        } catch (org.json.JSONException error) {
+            listener.trace("ERROR", "input", "Unable to encode Enter: " + error);
+        }
+    }
+
     public void command(String command) {
+        command(command, null);
+    }
+
+    private void command(String command, org.json.JSONObject arguments) {
         QmpController current = monitor;
         if (current == null || cancel) {
             listener.trace(
@@ -312,8 +341,12 @@ public final class VmLauncher {
                         return;
                     }
                     try {
-                        listener.trace("CMD", "qmp", command);
-                        listener.trace("OUT", "qmp", current.execute(command).toString(2));
+                        listener.trace(
+                                "CMD",
+                                "qmp",
+                                arguments == null ? command : command + " " + arguments);
+                        listener.trace(
+                                "OUT", "qmp", current.execute(command, arguments).toString(2));
                         if (cancel) return;
                         if ("system_powerdown".equals(command))
                             listener.trace("INFO", "qmp", "Shutdown requested from guest");
