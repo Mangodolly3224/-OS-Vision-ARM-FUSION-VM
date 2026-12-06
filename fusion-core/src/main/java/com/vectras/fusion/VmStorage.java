@@ -18,19 +18,22 @@ import java.util.zip.ZipInputStream;
 final class VmStorage {
     private final Context context;
     private final VmLauncher.Listener listener;
+    private final String firmwarePrefix;
     final File firmware;
     final File resources;
     final File probe;
     final File vars;
 
-    VmStorage(Context context, File profile, VmLauncher.Listener listener) {
+    VmStorage(
+            Context context, File profile, VmLauncher.Listener listener, boolean vectrasFirmware) {
         this.context = context;
         this.listener = listener;
         File root = new File(context.getFilesDir(), "runtime-600");
-        firmware = new File(root, "code.fd");
+        firmwarePrefix = vectrasFirmware ? "vectras-" : "";
+        firmware = new File(root, firmwarePrefix + "code.fd");
         resources = new File(root, "qemu");
         probe = new File(root, "frame.bin");
-        vars = new File(profile, "vars-600.fd");
+        vars = new File(profile, firmwarePrefix + "vars-600.fd");
     }
 
     void prepare(boolean diagnostic) throws IOException {
@@ -39,8 +42,8 @@ final class VmStorage {
             asset("frame.bin", probe, false);
             return;
         }
-        asset("code.fd.xz", firmware, true);
-        asset("vars.fd.xz", vars, true);
+        asset(firmwarePrefix + "code.fd.xz", firmware, true);
+        asset(firmwarePrefix + "vars.fd.xz", vars, true);
     }
 
     private void asset(String name, File destination, boolean compressed) throws IOException {

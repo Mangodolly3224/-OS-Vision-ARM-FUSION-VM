@@ -200,7 +200,10 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
             "UEFI firmware",
             "Framebuffer probe",
             "UEFI media probe",
-            "ARM64 installer (compatibility)"
+            "ARM64 installer (compatibility)",
+            "Windows 11 ARM64 installer (Vectras)",
+            "Windows 11 ARM64 system disk (Vectras)",
+            "Vectras USB boot test"
         };
         new AlertDialog.Builder(this)
                 .setTitle("Start virtual machine")
@@ -210,7 +213,19 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
                             VmLauncher.Boot boot = VmLauncher.Boot.values()[i];
                             boolean diagnostic =
                                     boot == VmLauncher.Boot.PROBE
-                                            || boot == VmLauncher.Boot.UEFI_MEDIA_PROBE;
+                                            || boot == VmLauncher.Boot.UEFI_MEDIA_PROBE
+                                            || boot == VmLauncher.Boot.VECTRAS_MEDIA_PROBE;
+                            boolean windows =
+                                    boot == VmLauncher.Boot.WINDOWS_INSTALLER
+                                            || boot == VmLauncher.Boot.WINDOWS_DISK;
+                            if (windows) {
+                                launcher.start(
+                                        selected,
+                                        boot,
+                                        Math.max(memory(), 4096),
+                                        Math.max(cores(), 2));
+                                return;
+                            }
                             launcher.start(
                                     selected,
                                     boot,

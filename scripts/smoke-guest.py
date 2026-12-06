@@ -38,10 +38,10 @@ def wait_for(log, marker, process, occurrences=1):
     raise RuntimeError(f"Did not observe {marker!r}:\n{output}")
 
 
-def run(work, name, args, marker, verify=False, keyboard=False, acceleration="multi"):
+def run(work, name, args, marker, verify=False, keyboard=False, acceleration="multi", cpu="cortex-a72"):
     log = work / f"{name}.log"
     endpoint = work / f"{name}.sock"
-    command = ["qemu-system-aarch64", "-machine", "virt,gic-version=3", "-cpu", "cortex-a72",
+    command = ["qemu-system-aarch64", "-machine", "virt,gic-version=3", "-cpu", cpu,
                "-accel", f"tcg,thread={acceleration},tb-size=32", "-m", "512", "-display", "none",
                "-device", "ramfb", "-serial", "stdio", "-monitor", "none", "-nic", "none",
                "-qmp", f"unix:{endpoint},server=on,wait=off", *args]
@@ -106,3 +106,12 @@ with tempfile.TemporaryDirectory(prefix="fusion-") as directory:
         "-device", "virtio-scsi-pci,id=scsi",
         "-device", "scsi-cd,bus=scsi.0,drive=installer,bootindex=1"],
         "OS Vision UEFI media probe reached entry", acceleration="single")
+
+    for name in ("code", "vars"):
+        with lzma.open(ASSETS / f"vectras-{name}.fd.xz", "rb") as source, (work / f"{name}.fd").open("wb") as dest:
+            shutil.copyfileobj(source, dest)
+    run(work, "Vectras firmware with USB CD boot", [*firmware,
+        "-drive", f"if=none,id=installer,media=cdrom,readonly=on,format=raw,file={media}",
+        "-device", "nec-usb-xhci,id=installusb",
+        "-device", "usb-storage,bus=installusb.0,drive=installer,bootindex=1"],
+        "OS Vision UEFI media probe reached entry", cpu="max,pauth-impdef=on")

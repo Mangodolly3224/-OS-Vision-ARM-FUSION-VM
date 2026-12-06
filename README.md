@@ -26,3 +26,9 @@ TianoCore receives the matched code and variables pflash pair and all boot devic
 This integration branch joins the original Android host revision `1b45e31a8b5c830ca6664f2820e2deff29e00a2e` and the original OS Vision ARM history through `f1f1f3d`. The original repositories retain their independently maintained main branches. The new host uses the compact framebuffer path from the OS Vision ARM stages. The previous Vectras X11/Alpine runtime and non-ARM64 guest targets remain available in the original host history. The new package ID gives Fusion a separate Android data directory.
 
 Refer to the original project license and upstream QEMU, Termux package and EDK II source distributions for their licenses and source. The runtime package filenames and SHA-256 digests are in `native-runtime/packages.json`.
+
+## Windows 11 ARM64 preset
+
+Import your Windows 11 ARM64 ISO through **Install media** and choose **Windows 11 ARM64 installer (Vectras)**. This preset uses the original Vectras ARM64 EFI pair and USB optical controller, QEMU's `max` ARM CPU, at least 4096 MiB of RAM, at least two vCPUs, and the profile's NVMe system disk. Firmware variables for the Vectras pair live in a separate file. **Windows 11 ARM64 system disk (Vectras)** uses the same firmware, CPU, and NVMe disk after installation.
+
+**Vectras USB boot test** exercises the firmware and virtual USB optical path with the bundled ARM64 EFI probe and leaves the installed guest disk untouched. The preset provides the VM boot settings. Windows Setup compatibility and installation on the phone require testing with the actual ISO.

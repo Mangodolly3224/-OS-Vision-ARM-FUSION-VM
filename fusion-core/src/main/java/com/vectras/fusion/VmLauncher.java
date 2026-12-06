@@ -24,7 +24,14 @@ public final class VmLauncher {
         FIRMWARE,
         PROBE,
         UEFI_MEDIA_PROBE,
-        INSTALLER_COMPATIBILITY
+        INSTALLER_COMPATIBILITY,
+        WINDOWS_INSTALLER,
+        WINDOWS_DISK,
+        VECTRAS_MEDIA_PROBE;
+
+        boolean vectrasFirmware() {
+            return this == WINDOWS_INSTALLER || this == WINDOWS_DISK || this == VECTRAS_MEDIA_PROBE;
+        }
     }
 
     public interface Listener {
@@ -90,7 +97,8 @@ public final class VmLauncher {
                         File profile = profile(id);
                         Files.createDirectories(profile.toPath());
                         File installer = new File(profile, "installer.iso");
-                        new VmStorage(context, profile, listener).importIso(source, installer);
+                        new VmStorage(context, profile, listener, false)
+                                .importIso(source, installer);
                         listener.trace(
                                 "INFO", "media", "Installer published to private VM storage");
                         try (ParcelFileDescriptor descriptor =
@@ -122,9 +130,10 @@ public final class VmLauncher {
             validateHardware(memory, cores);
             Files.deleteIfExists(display.toPath());
             Files.deleteIfExists(qmp.toPath());
-            VmStorage storage = new VmStorage(context, profile, listener);
+            VmStorage storage = new VmStorage(context, profile, listener, boot.vectrasFirmware());
             storage.prepare(boot == Boot.PROBE);
             if (cancel) return;
+            String cpu = boot.vectrasFirmware() ? "max,pauth-impdef=on" : "cortex-a72";
             String acceleration = FusionPolicy.armAcceleration(memory);
             if (boot == Boot.INSTALLER_COMPATIBILITY) {
                 acceleration = acceleration.replace("thread=multi", "thread=single");
@@ -138,7 +147,7 @@ public final class VmLauncher {
                                     "-machine",
                                     "virt,gic-version=3",
                                     "-cpu",
-                                    "cortex-a72",
+                                    cpu,
                                     "-accel",
                                     acceleration,
                                     "-smp",
@@ -184,7 +193,9 @@ public final class VmLauncher {
             listener.trace(
                     "INFO",
                     "launch",
-                    "Executing bundled QEMU with ARM virt, Cortex-A72, "
+                    "Executing bundled QEMU with ARM virt, "
+                            + cpu
+                            + ", "
                             + acceleration
                             + ", RAM framebuffer and Unix QMP");
             Process child = launcher.start();
@@ -205,7 +216,7 @@ public final class VmLauncher {
                 for (String line; (line = output.readLine()) != null; ) {
                     if (!cancel) {
                         if (line.contains("UEFI Interactive Shell")) listener.status("UEFI shell");
-                        if (line.contains("QEMU CD-ROM")) {
+                        if (line.contains("QEMU CD-ROM") || line.contains("QEMU USB HARDDRIVE")) {
                             if (line.contains("failed to")) listener.status("CD boot failed");
                             else if (line.contains("BdsDxe: starting"))
                                 listener.status("Starting from CD");
@@ -255,13 +266,15 @@ public final class VmLauncher {
     private void configureStorage(List<String> args, File profile, VmStorage storage, Boot boot)
             throws IOException {
         if (boot == Boot.FIRMWARE) return;
-        if (boot == Boot.UEFI_MEDIA_PROBE) {
+        if (boot == Boot.UEFI_MEDIA_PROBE || boot == Boot.VECTRAS_MEDIA_PROBE) {
             listener.trace("INFO", "storage", "Attaching UEFI probe ISO");
-            attachInstaller(args, storage.uefiProbe());
+            attachInstaller(args, storage.uefiProbe(), boot.vectrasFirmware());
             return;
         }
         File disk = new File(profile, "system.qcow2");
-        if (boot == Boot.INSTALLER || boot == Boot.INSTALLER_COMPATIBILITY) {
+        if (boot == Boot.INSTALLER
+                || boot == Boot.INSTALLER_COMPATIBILITY
+                || boot == Boot.WINDOWS_INSTALLER) {
             File iso = new File(profile, "installer.iso");
             if (!iso.isFile()) throw new IOException("Import an ARM64 installer before starting.");
             if (!disk.isFile()) {
@@ -269,7 +282,7 @@ public final class VmLauncher {
                 QcowCreator.create(disk);
             }
             listener.trace("INFO", "storage", "Attaching read-only installer ISO");
-            attachInstaller(args, iso);
+            attachInstaller(args, iso, boot.vectrasFirmware());
         }
         if (!disk.isFile())
             throw new IOException("This VM has no system disk. Start with an installer.");
@@ -283,7 +296,17 @@ public final class VmLauncher {
                         "nvme,drive=os,serial=OSVISION,bootindex=2"));
     }
 
-    private static void attachInstaller(List<String> args, File iso) {
+    private static void attachInstaller(List<String> args, File iso, boolean usb) {
+        if (usb) {
+            args.addAll(
+                    Arrays.asList(
+                            "-drive",
+                                    "if=none,id=installer,media=cdrom,readonly=on,format=raw,file="
+                                            + iso,
+                            "-device", "nec-usb-xhci,id=installusb",
+                            "-device", "usb-storage,bus=installusb.0,drive=installer,bootindex=1"));
+            return;
+        }
         args.addAll(
                 Arrays.asList(
                         "-drive",

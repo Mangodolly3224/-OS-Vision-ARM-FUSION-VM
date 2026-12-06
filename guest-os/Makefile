@@ -50,3 +50,11 @@ legacy-source:
 
 clean:
 	rm -rf build
+
+all: $(OUT)/vectras-code.fd.xz $(OUT)/vectras-vars.fd.xz
+
+$(OUT)/vectras-code.fd.xz: firmware/vectras/EFI.fd.xz | $(OUT)
+	cp $< $@
+
+$(OUT)/vectras-vars.fd.xz: firmware/vectras/VARS.fd.xz | $(OUT)
+	cp $< $@

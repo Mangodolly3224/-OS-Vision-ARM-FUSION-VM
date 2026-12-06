@@ -1,4 +1,5 @@
 """Check the payload that Android installs, including asset names after AAPT."""
+import hashlib
 import lzma
 from io import BytesIO
 import struct
@@ -25,6 +26,13 @@ with ZipFile(sys.argv[1]) as apk:
     for firmware in ("code", "vars"):
         with apk.open(f"{prefix}{firmware}.fd.xz") as asset, lzma.LZMAFile(asset) as image:
             assert len(image.read()) == 64 * 1024**2, firmware
+    vectras = {
+        "code": "6502e520c1448e4457b8524fdfb998d5576cf24bb9335d88138e2ae99d204c81",
+        "vars": "3b6a07d0d404fab4e23b6d34bc6696a6a312dd92821332385e5af7c01c421351",
+    }
+    for firmware, digest in vectras.items():
+        with apk.open(f"{prefix}vectras-{firmware}.fd.xz") as asset, lzma.LZMAFile(asset) as image:
+            assert hashlib.file_digest(image, "sha256").hexdigest() == digest, firmware
     assert apk.read(prefix + "frame.bin")
     with apk.open(prefix + "uefi-probe.iso") as image:
         image.seek(32769)

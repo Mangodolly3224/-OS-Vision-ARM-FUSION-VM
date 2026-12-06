@@ -2,7 +2,7 @@ name: OS Vision Fusion 6.0
 
 on:
   push:
-    branches: [fusion/6.0-monorepo, fusion-restructure, fusion-power-controls, fusion-terminal-log, fusion-boot-recovery]
+    branches: [fusion/6.0-monorepo, fusion-restructure, fusion-power-controls, fusion-terminal-log, fusion-boot-recovery, fusion-windows-arm64]
   pull_request:
   workflow_dispatch:
 
@@ -33,7 +33,7 @@ jobs:
         id: guest-cache
         with:
           path: guest-os/build/assets
-          key: fusion-guest-${{ runner.os }}-${{ steps.guest-tools.outputs.versions }}-${{ hashFiles('guest-os/Makefile', 'guest-os/boot/*.S', 'scripts/compress-artifacts.sh') }}
+          key: fusion-guest-${{ runner.os }}-${{ steps.guest-tools.outputs.versions }}-${{ hashFiles('guest-os/Makefile', 'guest-os/boot/*.S', 'guest-os/firmware/vectras/*.xz', 'scripts/compress-artifacts.sh') }}
       - run: make guest
         if: steps.guest-cache.outputs.cache-hit != 'true'
       - run: python3 scripts/smoke-guest.py
@@ -74,14 +74,14 @@ jobs:
         run: ./gradlew :android-host:assembleDebug
       - name: Verify APK
         run: |
-          cp android-host/build/outputs/apk/debug/android-host-debug.apk OS-Vision-Fusion-6.0.3-arm64.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose OS-Vision-Fusion-6.0.3-arm64.apk
-          python3 scripts/verify-apk.py OS-Vision-Fusion-6.0.3-arm64.apk
-          sha256sum OS-Vision-Fusion-6.0.3-arm64.apk > OS-Vision-Fusion-6.0.3-arm64.apk.sha256
+          cp android-host/build/outputs/apk/debug/android-host-debug.apk OS-Vision-Fusion-6.0.4-arm64.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose OS-Vision-Fusion-6.0.4-arm64.apk
+          python3 scripts/verify-apk.py OS-Vision-Fusion-6.0.4-arm64.apk
+          sha256sum OS-Vision-Fusion-6.0.4-arm64.apk > OS-Vision-Fusion-6.0.4-arm64.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: OS-Vision-Fusion-6.0.3-arm64
+          name: OS-Vision-Fusion-6.0.4-arm64
           path: |
-            OS-Vision-Fusion-6.0.3-arm64.apk
-            OS-Vision-Fusion-6.0.3-arm64.apk.sha256
+            OS-Vision-Fusion-6.0.4-arm64.apk
+            OS-Vision-Fusion-6.0.4-arm64.apk.sha256
           if-no-files-found: error
