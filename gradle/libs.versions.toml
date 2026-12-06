@@ -1,6 +1,6 @@
 [versions]
 activityKtx = "1.13.0"
-annotation = "1.10.0"
+annotation = "1.11.0"
 appcompat = "1.7.1"
 commonsCompress = "1.28.0"
 commonsIo = "2.22.0"
