@@ -18,6 +18,7 @@ jobs:
           java -cp /tmp/fusion-test PolicyTest
       - name: Build ARM64 APK
         run: |
+          keytool -genkeypair -keystore vectras.jks -storepass android -keypass android -alias vectras -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=OS Vision Fusion" -storetype PKCS12
           chmod +x gradlew
           ./gradlew assembleRelease --stacktrace
       - uses: actions/upload-artifact@v4

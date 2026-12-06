@@ -24,14 +24,14 @@ android {
         debug {
             storeFile file('../vectras.jks')
             keyAlias 'vectras'
-            storePassword '856856'
-            keyPassword '856856'
+            storePassword 'android'
+            keyPassword 'android'
         }
         release {
             storeFile file('../vectras.jks')
             keyAlias 'vectras'
-            storePassword '856856'
-            keyPassword '856856'
+            storePassword 'android'
+            keyPassword 'android'
         }
     }
 
