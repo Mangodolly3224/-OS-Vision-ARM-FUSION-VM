@@ -26,11 +26,11 @@ def qmp(input_stream, connection, name, arguments=None):
     raise RuntimeError("QMP closed before replying")
 
 
-def wait_for(log, marker, process):
+def wait_for(log, marker, process, occurrences=1):
     deadline = time.monotonic() + 35
     while time.monotonic() < deadline:
         output = log.read_text(errors="replace")
-        if marker in output:
+        if output.count(marker) >= occurrences:
             return
         if process.poll() is not None:
             break
@@ -38,11 +38,11 @@ def wait_for(log, marker, process):
     raise RuntimeError(f"Did not observe {marker!r}:\n{output}")
 
 
-def run(work, name, args, marker, verify):
+def run(work, name, args, marker, verify=False, keyboard=False, acceleration="multi"):
     log = work / f"{name}.log"
     endpoint = work / f"{name}.sock"
     command = ["qemu-system-aarch64", "-machine", "virt,gic-version=3", "-cpu", "cortex-a72",
-               "-accel", "tcg,thread=multi,tb-size=32", "-m", "512", "-display", "none",
+               "-accel", f"tcg,thread={acceleration},tb-size=32", "-m", "512", "-display", "none",
                "-device", "ramfb", "-serial", "stdio", "-monitor", "none", "-nic", "none",
                "-qmp", f"unix:{endpoint},server=on,wait=off", *args]
     with log.open("wb") as output, subprocess.Popen(
@@ -56,6 +56,11 @@ def run(work, name, args, marker, verify):
                     assert "QMP" in json.loads(replies.readline())
                     qmp(replies, connection, "qmp_capabilities")
                     assert qmp(replies, connection, "query-status")["running"]
+                    if keyboard:
+                        wait_for(log, "Shell>", process)
+                        qmp(replies, connection, "send-key",
+                            {"keys": [{"type": "qcode", "data": "ret"}], "hold-time": 180})
+                        wait_for(log, "Shell>", process, occurrences=2)
                     if verify:
                         frame = work / "frame.ppm"
                         deadline = time.monotonic() + 8
@@ -92,12 +97,12 @@ with tempfile.TemporaryDirectory(prefix="fusion-") as directory:
                 "-drive", f"if=pflash,unit=1,format=raw,file={work / 'vars.fd'}",
                 "-device", "qemu-xhci,id=usb", "-device", "usb-kbd,bus=usb.0",
                 "-device", "usb-tablet,bus=usb.0"]
-    run(work, "UEFI", firmware, "UEFI Interactive Shell", False)
+    run(work, "UEFI and held Enter", firmware, "UEFI Interactive Shell", keyboard=True)
     with lzma.open(ASSETS / "vars.fd.xz", "rb") as source, (work / "vars.fd").open("wb") as dest:
         shutil.copyfileobj(source, dest)
     media = ASSETS / "uefi-probe.iso"
-    run(work, "UEFI CD boot", [*firmware,
+    run(work, "Compatibility UEFI CD boot", [*firmware,
         "-drive", f"if=none,id=installer,media=cdrom,readonly=on,format=raw,file={media}",
         "-device", "virtio-scsi-pci,id=scsi",
         "-device", "scsi-cd,bus=scsi.0,drive=installer,bootindex=1"],
-        "OS Vision UEFI media probe reached entry", False)
+        "OS Vision UEFI media probe reached entry", acceleration="single")

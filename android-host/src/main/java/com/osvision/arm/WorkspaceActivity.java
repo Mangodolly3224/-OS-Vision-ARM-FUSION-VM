@@ -160,7 +160,6 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
     private View inputBar() {
         LinearLayout tools = row();
         tools.addView(button("Esc", () -> console.tapKey(0xff1b)));
-        tools.addView(button("Enter", () -> console.tapKey(0xff0d)));
         tools.addView(button("Tab", () -> console.tapKey(0xff09)));
         tools.addView(button("←", () -> console.tapKey(0xff51)));
         tools.addView(button("→", () -> console.tapKey(0xff53)));
@@ -180,7 +179,10 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
                     mouse.setText(rightClick ? "Use left click" : "Right click");
                 });
         tools.addView(mouse);
-        return horizontal(tools);
+        LinearLayout bar = row();
+        bar.addView(button("Enter", launcher::pressEnter));
+        bar.addView(horizontal(tools), new LinearLayout.LayoutParams(0, -2, 1));
+        return bar;
     }
 
     private HorizontalScrollView horizontal(View content) {
@@ -197,7 +199,8 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
             "ARM64 installer",
             "UEFI firmware",
             "Framebuffer probe",
-            "UEFI media probe"
+            "UEFI media probe",
+            "ARM64 installer (compatibility)"
         };
         new AlertDialog.Builder(this)
                 .setTitle("Start virtual machine")
@@ -385,10 +388,7 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
                                 input.getText()
                                         .toString()
                                         .codePoints()
-                                        .forEach(
-                                                cp ->
-                                                        console.tapKey(
-                                                                cp <= 255 ? cp : 0x01000000 | cp)))
+                                        .forEach(cp -> console.typeCharacter(cp)))
                 .show();
     }
 

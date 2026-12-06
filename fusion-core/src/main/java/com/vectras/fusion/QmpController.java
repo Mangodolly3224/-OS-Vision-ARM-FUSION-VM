@@ -20,6 +20,10 @@ public final class QmpController {
     }
 
     public JSONObject execute(String command) throws Exception {
+        return execute(command, null);
+    }
+
+    JSONObject execute(String command, JSONObject arguments) throws Exception {
         try (LocalSocket socket = new LocalSocket()) {
             socket.connect(
                     new LocalSocketAddress(
@@ -32,14 +36,16 @@ public final class QmpController {
             if (greeting == null || !new JSONObject(greeting).has("QMP")) {
                 throw new IOException("QEMU monitor greeting missing");
             }
-            request(socket, input, "qmp_capabilities");
-            return request(socket, input, command);
+            request(socket, input, "qmp_capabilities", null);
+            return request(socket, input, command, arguments);
         }
     }
 
-    private JSONObject request(LocalSocket socket, BufferedReader input, String command)
+    private JSONObject request(
+            LocalSocket socket, BufferedReader input, String command, JSONObject arguments)
             throws Exception {
         JSONObject request = new JSONObject().put("execute", command).put("id", command);
+        if (arguments != null) request.put("arguments", arguments);
         socket.getOutputStream().write((request + "\n").getBytes(StandardCharsets.UTF_8));
         for (String line; (line = input.readLine()) != null; ) {
             JSONObject reply = new JSONObject(line);
