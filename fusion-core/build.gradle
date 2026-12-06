@@ -8,3 +8,5 @@ android {
     }
     defaultConfig { minSdk 26 }
 }
+
+dependencies { implementation 'org.tukaani:xz:1.10' }

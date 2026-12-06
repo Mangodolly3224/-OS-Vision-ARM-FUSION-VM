@@ -2,7 +2,7 @@ name: OS Vision Fusion 6.0
 
 on:
   push:
-    branches: [fusion/6.0-monorepo]
+    branches: [fusion/6.0-monorepo, fusion-restructure]
   pull_request:
   workflow_dispatch:
 
@@ -17,8 +17,25 @@ jobs:
       - name: Install guest toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y binutils-aarch64-linux-gnu qemu-efi-aarch64 qemu-system-arm lld mtools xorriso
+          sudo apt-get install -y binutils-aarch64-linux-gnu qemu-efi-aarch64 qemu-system-arm lld mtools xorriso xz-utils
+      - name: Check extracted guest source
+        run: |
+          find guest-os -path '*/legacy/*.sh' -print0 | xargs -0 -n1 bash -n
+          sh -n scripts/compress-artifacts.sh
+          make -C guest-os legacy-source
+      - name: Identify guest toolchain versions
+        id: guest-tools
+        shell: bash
+        run: |
+          versions=$(dpkg-query -W binutils-aarch64-linux-gnu qemu-efi-aarch64 lld mtools xorriso xz-utils | sha256sum | cut -d' ' -f1)
+          printf 'versions=%s\n' "$versions" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: guest-cache
+        with:
+          path: guest-os/build/assets
+          key: fusion-guest-${{ runner.os }}-${{ steps.guest-tools.outputs.versions }}-${{ hashFiles('guest-os/Makefile', 'guest-os/boot/*.S', 'scripts/compress-artifacts.sh') }}
       - run: make guest
+        if: steps.guest-cache.outputs.cache-hit != 'true'
       - run: python3 scripts/smoke-guest.py
       - uses: actions/upload-artifact@v4
         with:

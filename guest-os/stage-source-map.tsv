@@ -1,0 +1,105 @@
+Workflow	Step	Extracted script
+stage2.yml	Install build tools	boot/legacy/stage2-install-build-tools.sh
+stage2.yml	Download Termux QEMU build system	boot/legacy/stage2-download-termux-qemu-build-system.sh
+stage2.yml	Identify upstream source	boot/legacy/stage2-identify-upstream-source.sh
+stage2.yml	Compile real QEMU and collect runtime data	boot/legacy/stage2-compile-real-qemu-and-collect-runtime-data.sh
+stage2.yml	Generate Android project and package runtime	boot/legacy/stage2-generate-android-project-and-package-runtime.sh
+stage2.yml	Generate VM controller and user interface	boot/legacy/stage2-generate-vm-controller-and-user-interface.sh
+stage2.yml	Generate integrated VNC display	boot/legacy/stage2-generate-integrated-vnc-display.sh
+stage2.yml	Compile Android APK	boot/legacy/stage2-compile-android-apk.sh
+stage2.yml	Verify and prepare APK	boot/legacy/stage2-verify-and-prepare-apk.sh
+stage3.yml	Install build dependencies	boot/legacy/stage3-install-build-dependencies.sh
+stage3.yml	Prepare optimized ARM64 source	boot/legacy/stage3-prepare-optimized-arm64-source.sh
+stage3.yml	Download QEMU source	boot/legacy/stage3-download-qemu-source.sh
+stage3.yml	Compile native ARM64 QEMU	boot/legacy/stage3-compile-native-arm64-qemu.sh
+stage3.yml	Generate Android application	boot/legacy/stage3-generate-android-application.sh
+stage3.yml	Generate optimized VM controller	boot/legacy/stage3-generate-optimized-vm-controller.sh
+stage3.yml	Generate integrated display	boot/legacy/stage3-generate-integrated-display.sh
+stage3.yml	Apply adaptive memory patch	boot/legacy/stage3-apply-adaptive-memory-patch.sh
+stage3.yml	Apply OS Vision ARM 1.4 boot patch	boot/legacy/stage3-apply-os-vision-arm-1-4-boot-patch.sh
+stage3.yml	Apply OS Vision ARM 1.5 Windows boot patch	boot/legacy/stage3-apply-os-vision-arm-1-5-windows-boot-patch.sh
+stage3.yml	Fix Java Process ambiguity	boot/legacy/stage3-fix-java-process-ambiguity.sh
+stage3.yml	Compile OS Vision ARM 1.2 APK	boot/legacy/stage3-compile-os-vision-arm-1-2-apk.sh
+stage3.yml	Verify APK and native engine	boot/legacy/stage3-verify-apk-and-native-engine.sh
+stage4-fixed.yml	Dependencies	boot/legacy/stage3-install-build-dependencies.sh
+stage4-fixed.yml	Extract audited source generators	boot/legacy/stage4-fixed-extract-audited-source-generators.sh
+stage4-fixed.yml	Source revision	boot/legacy/stage2-identify-upstream-source.sh
+stage4-fixed.yml	Compile QEMU	boot/legacy/stage4-fixed-compile-qemu.sh
+stage4-fixed.yml	Generate app	boot/legacy/stage4-fixed-generate-app.sh
+stage4-fixed.yml	Storage Saver source	boot/legacy/stage4-fixed-storage-saver-source.sh
+stage4-fixed.yml	Compile APK	boot/legacy/stage4-fixed-compile-apk.sh
+stage4-fixed.yml	Verify APK	boot/legacy/stage4-fixed-verify-apk.sh
+stage5-boot.yml	Dependencies	boot/legacy/stage3-install-build-dependencies.sh
+stage5-boot.yml	Extract audited source generators	boot/legacy/stage4-fixed-extract-audited-source-generators.sh
+stage5-boot.yml	Source revision	boot/legacy/stage2-identify-upstream-source.sh
+stage5-boot.yml	Compile QEMU	boot/legacy/stage4-fixed-compile-qemu.sh
+stage5-boot.yml	Generate app	boot/legacy/stage4-fixed-generate-app.sh
+stage5-boot.yml	Storage Saver source	boot/legacy/stage5-boot-storage-saver-source.sh
+stage5-boot.yml	Boot diagnostics source	boot/legacy/stage5-boot-boot-diagnostics-source.sh
+stage5-boot.yml	Compile APK	boot/legacy/stage4-fixed-compile-apk.sh
+stage5-boot.yml	Verify APK	boot/legacy/stage5-boot-verify-apk.sh
+stage6-firmware-fixed.yml	Dependencies	boot/legacy/stage3-install-build-dependencies.sh
+stage6-firmware-fixed.yml	Extract audited source generators	boot/legacy/stage4-fixed-extract-audited-source-generators.sh
+stage6-firmware-fixed.yml	Source revision	boot/legacy/stage2-identify-upstream-source.sh
+stage6-firmware-fixed.yml	Compile QEMU	boot/legacy/stage4-fixed-compile-qemu.sh
+stage6-firmware-fixed.yml	Generate app	boot/legacy/stage4-fixed-generate-app.sh
+stage6-firmware-fixed.yml	Storage Saver source	firmware/legacy/stage6-firmware-fixed-storage-saver-source.sh
+stage6-firmware-fixed.yml	Boot diagnostics source	firmware/legacy/stage6-firmware-fixed-boot-diagnostics-source.sh
+stage6-firmware-fixed.yml	Build independent framebuffer probe	firmware/legacy/stage6-firmware-fixed-build-independent-framebuffer-probe.sh
+stage6-firmware-fixed.yml	Compile APK	boot/legacy/stage4-fixed-compile-apk.sh
+stage6-firmware-fixed.yml	Verify APK	firmware/legacy/stage6-firmware-fixed-verify-apk.sh
+stage7-input.yml	Dependencies	boot/legacy/stage3-install-build-dependencies.sh
+stage7-input.yml	Extract audited source generators	boot/legacy/stage4-fixed-extract-audited-source-generators.sh
+stage7-input.yml	Source revision	boot/legacy/stage2-identify-upstream-source.sh
+stage7-input.yml	Compile QEMU	boot/legacy/stage4-fixed-compile-qemu.sh
+stage7-input.yml	Generate app	boot/legacy/stage4-fixed-generate-app.sh
+stage7-input.yml	Storage Saver source	input/legacy/stage7-input-storage-saver-source.sh
+stage7-input.yml	Boot diagnostics source	firmware/legacy/stage6-firmware-fixed-boot-diagnostics-source.sh
+stage7-input.yml	Build independent framebuffer probe	firmware/legacy/stage6-firmware-fixed-build-independent-framebuffer-probe.sh
+stage7-input.yml	Boot and physical input upgrade	input/legacy/stage7-input-boot-and-physical-input-upgrade.sh
+stage7-input.yml	Compile APK	boot/legacy/stage4-fixed-compile-apk.sh
+stage7-input.yml	Verify APK	input/legacy/stage7-input-verify-apk.sh
+stage8-windows.yml	Dependencies	boot/legacy/stage3-install-build-dependencies.sh
+stage8-windows.yml	Extract audited source generators	boot/legacy/stage4-fixed-extract-audited-source-generators.sh
+stage8-windows.yml	Source revision	boot/legacy/stage2-identify-upstream-source.sh
+stage8-windows.yml	Compile QEMU	boot/legacy/stage4-fixed-compile-qemu.sh
+stage8-windows.yml	Generate app	boot/legacy/stage4-fixed-generate-app.sh
+stage8-windows.yml	Storage Saver source	windowing/legacy/stage8-windows-storage-saver-source.sh
+stage8-windows.yml	Boot diagnostics source	firmware/legacy/stage6-firmware-fixed-boot-diagnostics-source.sh
+stage8-windows.yml	Build independent framebuffer probe	firmware/legacy/stage6-firmware-fixed-build-independent-framebuffer-probe.sh
+stage8-windows.yml	Boot and physical input upgrade	input/legacy/stage7-input-boot-and-physical-input-upgrade.sh
+stage8-windows.yml	Windows boot and serial recovery	windowing/legacy/stage8-windows-windows-boot-and-serial-recovery.sh
+stage8-windows.yml	Compile APK	boot/legacy/stage4-fixed-compile-apk.sh
+stage8-windows.yml	Verify APK	windowing/legacy/stage8-windows-verify-apk.sh
+stage9-fusion.yml	Dependencies	boot/legacy/stage3-install-build-dependencies.sh
+stage9-fusion.yml	Extract audited source generators	boot/legacy/stage4-fixed-extract-audited-source-generators.sh
+stage9-fusion.yml	Source revision	boot/legacy/stage2-identify-upstream-source.sh
+stage9-fusion.yml	Compile QEMU	boot/legacy/stage4-fixed-compile-qemu.sh
+stage9-fusion.yml	Generate app	boot/legacy/stage4-fixed-generate-app.sh
+stage9-fusion.yml	Storage Saver source	fusion/legacy/stage9-fusion-storage-saver-source.sh
+stage9-fusion.yml	Boot diagnostics source	firmware/legacy/stage6-firmware-fixed-boot-diagnostics-source.sh
+stage9-fusion.yml	Build independent framebuffer probe	firmware/legacy/stage6-firmware-fixed-build-independent-framebuffer-probe.sh
+stage9-fusion.yml	Boot and physical input upgrade	input/legacy/stage7-input-boot-and-physical-input-upgrade.sh
+stage9-fusion.yml	Windows boot and serial recovery	windowing/legacy/stage8-windows-windows-boot-and-serial-recovery.sh
+stage9-fusion.yml	Fusion desktop interface and profiles	fusion/legacy/stage9-fusion-fusion-desktop-interface-and-profiles.sh
+stage9-fusion.yml	Compile APK	boot/legacy/stage4-fixed-compile-apk.sh
+stage9-fusion.yml	Verify APK	fusion/legacy/stage9-fusion-verify-apk.sh
+stage10-recovery.yml	Dependencies	boot/legacy/stage3-install-build-dependencies.sh
+stage10-recovery.yml	Extract audited source generators	boot/legacy/stage4-fixed-extract-audited-source-generators.sh
+stage10-recovery.yml	Source revision	boot/legacy/stage2-identify-upstream-source.sh
+stage10-recovery.yml	Compile QEMU	boot/legacy/stage4-fixed-compile-qemu.sh
+stage10-recovery.yml	Generate app	boot/legacy/stage4-fixed-generate-app.sh
+stage10-recovery.yml	Storage Saver source	fusion/legacy/stage9-fusion-storage-saver-source.sh
+stage10-recovery.yml	Boot diagnostics source	firmware/legacy/stage6-firmware-fixed-boot-diagnostics-source.sh
+stage10-recovery.yml	Build independent framebuffer probe	firmware/legacy/stage6-firmware-fixed-build-independent-framebuffer-probe.sh
+stage10-recovery.yml	Boot and physical input upgrade	input/legacy/stage7-input-boot-and-physical-input-upgrade.sh
+stage10-recovery.yml	Windows boot and serial recovery	windowing/legacy/stage8-windows-windows-boot-and-serial-recovery.sh
+stage10-recovery.yml	Fusion desktop interface and profiles	fusion/legacy/stage9-fusion-fusion-desktop-interface-and-profiles.sh
+stage10-recovery.yml	Recovery diagnostics and CPU discovery	recovery/legacy/stage10-recovery-recovery-diagnostics-and-cpu-discovery.sh
+stage10-recovery.yml	Host ARM64 guest smoke tests and firmware inventory	recovery/legacy/stage10-recovery-host-arm64-guest-smoke-tests-and-firmware-inventory.sh
+stage10-recovery.yml	Compile APK	boot/legacy/stage4-fixed-compile-apk.sh
+stage10-recovery.yml	Verify APK	recovery/legacy/stage10-recovery-verify-apk.sh
+build.yml	Install Android build tools	build-support/legacy/build-install-android-build-tools.sh
+build.yml	Install QEMU dependencies	build-support/legacy/build-install-qemu-dependencies.sh
+build.yml	Download QEMU source	build-support/legacy/build-download-qemu-source.sh
+build.yml	Verify build environment	build-support/legacy/build-verify-build-environment.sh

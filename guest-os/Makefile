@@ -2,9 +2,10 @@ CROSS_COMPILE ?= aarch64-linux-gnu-
 LLD ?= lld
 FIRMWARE_DIR ?= /usr/share/AAVMF
 OUT := build/assets/fusion
-.PHONY: all clean
+COMPRESS := ../scripts/compress-artifacts.sh
+.PHONY: all clean legacy-source
 
-all: $(OUT)/frame.bin $(OUT)/code.fd.gzip $(OUT)/vars.fd.gzip $(OUT)/uefi-probe.iso
+all: $(OUT)/frame.bin $(OUT)/code.fd.xz $(OUT)/vars.fd.xz $(OUT)/uefi-probe.iso
 
 $(OUT):
 	mkdir -p $@
@@ -18,13 +19,11 @@ build/frame.elf: build/frame.o
 $(OUT)/frame.bin: build/frame.elf
 	$(CROSS_COMPILE)objcopy -O binary $< $@
 
-$(OUT)/code.fd.gzip: $(FIRMWARE_DIR)/AAVMF_CODE.fd | $(OUT)
-	gzip -nc -9 $< > $@.tmp
-	mv $@.tmp $@
+$(OUT)/code.fd.xz: $(FIRMWARE_DIR)/AAVMF_CODE.fd $(COMPRESS) | $(OUT)
+	$(COMPRESS) $< $@
 
-$(OUT)/vars.fd.gzip: $(FIRMWARE_DIR)/AAVMF_VARS.fd | $(OUT)
-	gzip -nc -9 $< > $@.tmp
-	mv $@.tmp $@
+$(OUT)/vars.fd.xz: $(FIRMWARE_DIR)/AAVMF_VARS.fd $(COMPRESS) | $(OUT)
+	$(COMPRESS) $< $@
 
 build/uefi-probe.o: boot/uefi-probe.S | $(OUT)
 	$(CROSS_COMPILE)as -o $@ $<
@@ -45,6 +44,9 @@ $(OUT)/uefi-probe.iso: build/BOOTAA64.EFI
 	mv build/iso/efi.img.tmp build/iso/efi.img
 	xorriso -as mkisofs -quiet -e efi.img -no-emul-boot -o $@.tmp build/iso
 	mv $@.tmp $@
+
+legacy-source:
+	python3 ../scripts/materialize-legacy-guest.py build/legacy-host
 
 clean:
 	rm -rf build

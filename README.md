@@ -9,7 +9,9 @@ OS Vision Fusion is an ARM64 virtual-machine workspace for Android. It uses a QE
 
 ## Build
 
-Install JDK 17, Android SDK 35 and Build Tools 35.0.0. On Ubuntu install `binutils-aarch64-linux-gnu qemu-efi-aarch64 qemu-system-arm lld mtools xorriso patchelf`. Run `make all`. The sideload APK is `android-host/build/outputs/apk/debug/android-host-debug.apk`. It is signed with the build machine's Android debug key. Each continuous-integration runner can generate a different debug key.
+Install JDK 17, Android SDK 35 and Build Tools 35.0.0. On Ubuntu install `binutils-aarch64-linux-gnu qemu-efi-aarch64 qemu-system-arm lld mtools xorriso patchelf xz-utils`. Run `make all`. The sideload APK is `android-host/build/outputs/apk/debug/android-host-debug.apk`. It is signed with the build machine's Android debug key. Each continuous-integration runner can generate a different debug key.
+
+[The extraction map](guest-os/stage-source-map.tsv) traces the guest workflow scripts. Run `make -C guest-os legacy-source` to regenerate the final legacy host sources.
 
 `make guest` builds the firmware assets and the diagnostic guests. `python3 scripts/smoke-guest.py` boots them under Linux QEMU and checks the firmware shell, virtual CD boot, framebuffer size, and QMP pause and resume. `make test` runs the Fusion resource-policy checks. The two-job Actions workflow transfers the guest assets from the Linux job to the Android build.
 
