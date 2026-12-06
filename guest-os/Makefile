@@ -4,7 +4,7 @@ FIRMWARE_DIR ?= /usr/share/AAVMF
 OUT := build/assets/fusion
 .PHONY: all clean
 
-all: $(OUT)/frame.bin $(OUT)/code.fd.gz $(OUT)/vars.fd.gz $(OUT)/uefi-probe.iso
+all: $(OUT)/frame.bin $(OUT)/code.fd.gzip $(OUT)/vars.fd.gzip $(OUT)/uefi-probe.iso
 
 $(OUT):
 	mkdir -p $@
@@ -18,11 +18,11 @@ build/frame.elf: build/frame.o
 $(OUT)/frame.bin: build/frame.elf
 	$(CROSS_COMPILE)objcopy -O binary $< $@
 
-$(OUT)/code.fd.gz: $(FIRMWARE_DIR)/AAVMF_CODE.fd | $(OUT)
+$(OUT)/code.fd.gzip: $(FIRMWARE_DIR)/AAVMF_CODE.fd | $(OUT)
 	gzip -nc -9 $< > $@.tmp
 	mv $@.tmp $@
 
-$(OUT)/vars.fd.gz: $(FIRMWARE_DIR)/AAVMF_VARS.fd | $(OUT)
+$(OUT)/vars.fd.gzip: $(FIRMWARE_DIR)/AAVMF_VARS.fd | $(OUT)
 	gzip -nc -9 $< > $@.tmp
 	mv $@.tmp $@
 

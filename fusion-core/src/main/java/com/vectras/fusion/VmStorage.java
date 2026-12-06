@@ -36,8 +36,8 @@ final class VmStorage {
             asset("frame.bin", probe, false);
             return;
         }
-        asset("code.fd.gz", firmware, true);
-        asset("vars.fd.gz", vars, true);
+        asset("code.fd.gzip", firmware, true);
+        asset("vars.fd.gzip", vars, true);
     }
 
     private void asset(String name, File destination, boolean gzip) throws IOException {

@@ -83,7 +83,7 @@ with tempfile.TemporaryDirectory(prefix="fusion-") as directory:
     run(work, "framebuffer", ["-smp", "1", "-kernel", str(ASSETS / "frame.bin")],
         "Bare metal ARM64 CPU test reached UART", True)
     for name in ("code", "vars"):
-        with gzip.open(ASSETS / f"{name}.fd.gz", "rb") as source, (work / f"{name}.fd").open("wb") as dest:
+        with gzip.open(ASSETS / f"{name}.fd.gzip", "rb") as source, (work / f"{name}.fd").open("wb") as dest:
             shutil.copyfileobj(source, dest)
     firmware = ["-smp", "2",
                 "-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={work / 'code.fd'}",
@@ -91,7 +91,7 @@ with tempfile.TemporaryDirectory(prefix="fusion-") as directory:
                 "-device", "qemu-xhci,id=usb", "-device", "usb-kbd,bus=usb.0",
                 "-device", "usb-tablet,bus=usb.0"]
     run(work, "UEFI", firmware, "UEFI Interactive Shell", False)
-    with gzip.open(ASSETS / "vars.fd.gz", "rb") as source, (work / "vars.fd").open("wb") as dest:
+    with gzip.open(ASSETS / "vars.fd.gzip", "rb") as source, (work / "vars.fd").open("wb") as dest:
         shutil.copyfileobj(source, dest)
     media = ASSETS / "uefi-probe.iso"
     run(work, "UEFI CD boot", [*firmware,

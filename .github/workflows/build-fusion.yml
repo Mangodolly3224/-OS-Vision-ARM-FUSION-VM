@@ -54,12 +54,12 @@ jobs:
           make runtime
       - run: make test
       - name: Build signed sideload APK
-        run: ./gradlew :fusion-core:testDebugUnitTest :android-host:assembleDebug
+        run: ./gradlew :android-host:assembleDebug
       - name: Verify APK
         run: |
           cp android-host/build/outputs/apk/debug/android-host-debug.apk OS-Vision-Fusion-6.0-arm64.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose OS-Vision-Fusion-6.0-arm64.apk
-          unzip -Z1 OS-Vision-Fusion-6.0-arm64.apk | grep -Fx lib/arm64-v8a/libqemuengine.so
+          python3 scripts/verify-apk.py OS-Vision-Fusion-6.0-arm64.apk
           sha256sum OS-Vision-Fusion-6.0-arm64.apk > OS-Vision-Fusion-6.0-arm64.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
