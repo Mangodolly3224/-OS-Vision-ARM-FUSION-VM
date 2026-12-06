@@ -10,7 +10,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
-import java.util.zip.GZIPInputStream;
+import org.tukaani.xz.XZInputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -36,14 +36,14 @@ final class VmStorage {
             asset("frame.bin", probe, false);
             return;
         }
-        asset("code.fd.gzip", firmware, true);
-        asset("vars.fd.gzip", vars, true);
+        asset("code.fd.xz", firmware, true);
+        asset("vars.fd.xz", vars, true);
     }
 
-    private void asset(String name, File destination, boolean gzip) throws IOException {
+    private void asset(String name, File destination, boolean compressed) throws IOException {
         if (destination.isFile()) return;
         try (InputStream input = context.getAssets().open("fusion/" + name);
-                InputStream decoded = gzip ? new GZIPInputStream(input) : input) {
+                InputStream decoded = compressed ? new XZInputStream(input) : input) {
             copy(decoded, destination);
         }
     }

@@ -1,5 +1,5 @@
 """Check the payload that Android installs, including asset names after AAPT."""
-import gzip
+import lzma
 from io import BytesIO
 import struct
 import sys
@@ -20,8 +20,10 @@ def verify_arm64_elf(name, data):
 with ZipFile(sys.argv[1]) as apk:
     names = apk.namelist()
     prefix = "assets/fusion/"
+    assert not any(name.lower().endswith((".fd", "qemu_efi.img", "qemu_vars.img"))
+                   or "/3dfx/" in name.lower() for name in names)
     for firmware in ("code", "vars"):
-        with apk.open(f"{prefix}{firmware}.fd.gzip") as asset, gzip.GzipFile(fileobj=asset) as image:
+        with apk.open(f"{prefix}{firmware}.fd.xz") as asset, lzma.LZMAFile(asset) as image:
             assert len(image.read()) == 64 * 1024**2, firmware
     assert apk.read(prefix + "frame.bin")
     with apk.open(prefix + "uefi-probe.iso") as image:
