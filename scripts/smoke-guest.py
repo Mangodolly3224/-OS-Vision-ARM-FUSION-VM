@@ -70,6 +70,8 @@ def run(work, name, args, marker, verify):
                         assert qmp(replies, connection, "query-status")["status"] == "paused"
                         qmp(replies, connection, "cont")
                         assert qmp(replies, connection, "query-status")["running"]
+                        qmp(replies, connection, "stop")
+                        assert qmp(replies, connection, "query-status")["status"] == "paused"
                     qmp(replies, connection, "quit")
             assert process.wait(timeout=5) == 0
         finally:

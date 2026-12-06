@@ -2,6 +2,8 @@ package com.osvision.arm;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
@@ -42,6 +44,7 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
     private LinearLayout library;
     private TextView title;
     private TextView state;
+    private Button powerOff;
     private TextView hardware;
     private TextView logs;
     private ScrollView logPanel;
@@ -86,7 +89,9 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
         TextView name = label("OS Vision Fusion", 22, TEXT);
         name.setTypeface(Typeface.DEFAULT_BOLD);
         brand.addView(name, new LinearLayout.LayoutParams(0, dp(48), 1));
-        brand.addView(label("ARM64", 12, ACCENT));
+        powerOff = button("Power off", this::confirmPowerOff);
+        powerOff.setEnabled(false);
+        brand.addView(powerOff);
         root.addView(toolbar());
 
         LinearLayout body = row();
@@ -138,14 +143,7 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
         actions.addView(button("Power", this::powerMenu));
         actions.addView(button("Hardware", this::hardwareDialog));
         actions.addView(button("Install media", this::pickInstaller));
-        actions.addView(
-                button(
-                        "Diagnostics",
-                        () ->
-                                logPanel.setVisibility(
-                                        logPanel.getVisibility() == View.VISIBLE
-                                                ? View.GONE
-                                                : View.VISIBLE)));
+        actions.addView(button("Diagnostics", this::diagnosticsMenu));
         return horizontal(actions);
     }
 
@@ -153,11 +151,25 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
         LinearLayout tools = row();
         tools.addView(button("Esc", () -> console.tapKey(0xff1b)));
         tools.addView(button("Enter", () -> console.tapKey(0xff0d)));
+        tools.addView(button("Tab", () -> console.tapKey(0xff09)));
+        tools.addView(button("←", () -> console.tapKey(0xff51)));
+        tools.addView(button("→", () -> console.tapKey(0xff53)));
         tools.addView(button("↑", () -> console.tapKey(0xff52)));
         tools.addView(button("↓", () -> console.tapKey(0xff54)));
         tools.addView(
                 button("Ctrl Alt Del", () -> console.combo(new int[] {0xffe3, 0xffe9, 0xffff})));
         tools.addView(button("Type", this::typeDialog));
+        Button mouse = new Button(this);
+        mouse.setText("Right click");
+        mouse.setAllCaps(false);
+        mouse.setOnClickListener(
+                view -> {
+                    boolean rightClick = !mouse.isSelected();
+                    mouse.setSelected(rightClick);
+                    console.setButton(rightClick ? 4 : 1);
+                    mouse.setText(rightClick ? "Use left click" : "Right click");
+                });
+        tools.addView(mouse);
         return horizontal(tools);
     }
 
@@ -198,21 +210,63 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
     }
 
     private void powerMenu() {
-        String[] names = {"Pause", "Resume", "Restart", "Request shutdown", "Power off"};
+        if (!launcher.vmActive()) {
+            Toast.makeText(this, "Start a virtual machine first.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] names = {"Pause", "Resume", "Restart", "Shut down guest", "Power off"};
         String[] commands = {"stop", "cont", "system_reset", "system_powerdown"};
         new AlertDialog.Builder(this)
                 .setTitle("Virtual machine power")
                 .setItems(
                         names,
-                        (d, i) -> {
-                            if (i < commands.length) launcher.command(commands[i]);
-                            else
-                                new AlertDialog.Builder(this)
-                                        .setMessage("Cut power to the virtual machine?")
-                                        .setNegativeButton("Cancel", null)
-                                        .setPositiveButton(
-                                                "Power off", (dialog, id) -> launcher.stop())
+                        (dialog, index) -> {
+                            if (index < commands.length) launcher.command(commands[index]);
+                            else confirmPowerOff();
+                        })
+                .show();
+    }
+
+    private void confirmPowerOff() {
+        if (!launcher.vmActive() || launcher.poweringOff()) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Power off virtual machine?")
+                .setMessage("Unsaved work inside the guest may be lost.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Power off", (dialog, which) -> launcher.stop())
+                .show();
+    }
+
+    private void diagnosticsMenu() {
+        String toggle = logPanel.getVisibility() == View.VISIBLE ? "Hide log" : "Show log";
+        String[] options = {toggle, "Copy log", "Check VM status", "List storage devices"};
+        new AlertDialog.Builder(this)
+                .setTitle("Diagnostics")
+                .setItems(
+                        options,
+                        (dialog, index) -> {
+                            if (index == 0) {
+                                logPanel.setVisibility(
+                                        logPanel.getVisibility() == View.VISIBLE
+                                                ? View.GONE
+                                                : View.VISIBLE);
+                            } else if (index == 1) {
+                                getSystemService(ClipboardManager.class)
+                                        .setPrimaryClip(
+                                                ClipData.newPlainText(
+                                                        "Fusion diagnostics",
+                                                        diagnostics.toString()));
+                                Toast.makeText(this, "Log copied", Toast.LENGTH_SHORT).show();
+                            } else if (launcher.vmActive()) {
+                                logPanel.setVisibility(View.VISIBLE);
+                                launcher.command(index == 2 ? "query-status" : "query-block");
+                            } else {
+                                Toast.makeText(
+                                                this,
+                                                "Start a virtual machine first.",
+                                                Toast.LENGTH_SHORT)
                                         .show();
+                            }
                         })
                 .show();
     }
@@ -389,7 +443,9 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
         runOnUiThread(
                 () -> {
                     if (disposed) return;
-                    state.setText(text);
+                    boolean stopping = launcher.poweringOff();
+                    state.setText(stopping ? "Powering off" : text);
+                    powerOff.setEnabled(launcher.vmActive() && !stopping);
                     if ("Powered off".equals(text)) console.disconnect();
                 });
     }
