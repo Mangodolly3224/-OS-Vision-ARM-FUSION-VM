@@ -25,8 +25,20 @@ jobs:
           java -cp /tmp/fusion-tests ControllerPolicyTest
           bash -n fusion2/engine/launch-termux.sh
       - run: gradle -p fusion2 lintDebug assembleDebug --stacktrace
+      - name: Verify standalone engine payload
+        run: |
+          python3 - <<'PY'
+          import glob, zipfile
+          apk = glob.glob('fusion2/app/build/outputs/apk/debug/*.apk')[0]
+          with zipfile.ZipFile(apk) as z:
+              names = z.namelist()
+              required = ['lib/arm64-v8a/libqemu-system-aarch64.so', 'assets/firmware/edk2-aarch64-code.fd']
+              missing = [p for p in required if p not in names]
+              if missing:
+                  raise SystemExit('Standalone engine missing: ' + ', '.join(missing))
+          PY
       - uses: actions/upload-artifact@v4
         with:
-          name: Fusion3-controller-prototype
+          name: Fusion3-engine-candidate
           path: fusion2/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
