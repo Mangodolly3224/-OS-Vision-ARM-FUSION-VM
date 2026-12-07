@@ -26,7 +26,8 @@ public final class VmLauncher {
         UEFI_MEDIA_PROBE,
         INSTALLER_VGA,
         INSTALLER_SCSI,
-        INSTALLER_N1
+        INSTALLER_N1,
+        RECOVERY_ISO
     }
 
     public interface Listener {
@@ -97,7 +98,7 @@ public final class VmLauncher {
     }
 
     private static boolean installerBoot(Boot boot) {
-        return boot == Boot.INSTALLER || boot == Boot.INSTALLER_VGA || boot == Boot.INSTALLER_SCSI || boot == Boot.INSTALLER_N1;
+        return boot == Boot.INSTALLER || boot == Boot.INSTALLER_VGA || boot == Boot.INSTALLER_SCSI || boot == Boot.INSTALLER_N1 || boot == Boot.RECOVERY_ISO;
     }
 
     private void launch(String id, Boot boot, int memory, int cores) {
@@ -123,9 +124,9 @@ public final class VmLauncher {
                                     "-cpu",
                                     boot == Boot.INSTALLER_N1 ? "neoverse-n1" : (installerBoot(boot) || boot == Boot.DISK) ? "max,pauth-impdef=on" : "cortex-a72",
                                     "-accel",
-                                    FusionPolicy.armAcceleration(memory),
+                                    boot == Boot.RECOVERY_ISO ? "tcg,thread=single,tb-size=32" : FusionPolicy.armAcceleration(memory),
                                     "-smp",
-                                    Integer.toString(cores),
+                                    Integer.toString(boot == Boot.RECOVERY_ISO ? 1 : cores),
                                     "-m",
                                     Integer.toString(memory),
                                     "-display",
@@ -188,6 +189,7 @@ public final class VmLauncher {
                             new InputStreamReader(
                                     child.getInputStream(), StandardCharsets.UTF_8))) {
                 for (String line; (line = output.readLine()) != null; ) {
+                    if (line.contains("starting Boot")) listener.status("EFI bootloader handoff");
                     if (line.contains("UEFI Interactive Shell")) listener.status("UEFI shell");
                     if (line.contains("Bare metal ARM64 CPU test reached UART")
                             || line.contains("OS Vision UEFI media probe reached entry")) {
@@ -215,6 +217,13 @@ public final class VmLauncher {
         if (boot == Boot.FIRMWARE) return;
         if (boot == Boot.UEFI_MEDIA_PROBE) {
             attachInstaller(args, storage.uefiProbe());
+            return;
+        }
+        if (boot == Boot.RECOVERY_ISO) {
+            File iso = new File(profile, "installer.iso");
+            if (!iso.isFile()) throw new IOException("Import an ARM64 installer first.");
+            attachInstaller(args, iso);
+            listener.log("Read-only ISO recovery: system disk detached, one CPU, single-thread TCG.");
             return;
         }
         File disk = new File(profile, "system.qcow2");

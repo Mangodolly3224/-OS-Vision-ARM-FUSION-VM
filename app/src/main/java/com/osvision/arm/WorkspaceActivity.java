@@ -145,6 +145,8 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
         actions.addView(button("Start", this::bootMenu));
         actions.addView(button("Logs", () -> logPanel.setVisibility(logPanel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE)));
         actions.addView(button("Power", this::powerMenu));
+        actions.addView(button("Disk I/O", () -> launcher.command("query-blockstats")));
+        actions.addView(button("VM status", () -> launcher.command("query-status")));
         actions.addView(button("Hardware", this::hardwareDialog));
         actions.addView(button("Install media", this::pickInstaller));
         actions.addView(button("Reset UEFI", () -> {
@@ -191,7 +193,8 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
             "UEFI media probe",
             "Installer — VGA display",
             "Installer — SCSI optical drive",
-            "Installer — Neoverse N1 CPU"
+            "Installer — Neoverse N1 CPU",
+            "Recovery — ISO only, single CPU"
         };
         new AlertDialog.Builder(this)
                 .setTitle("Start virtual machine")
