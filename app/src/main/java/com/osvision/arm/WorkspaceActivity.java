@@ -329,7 +329,7 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
                         "Ctrl+Alt+Del",
                         TILE,
                         () -> console.combo(new int[] {0xffe3, 0xffe9, 0xffff})));
-        tools.addView(actionButton("Shift+F10", TILE, () -> console.combo(new int[] {0xffe1, 0xffc7})));
+        tools.addView(actionButton("Shift+F10", TILE, () -> { if (service != null) service.command("hmp:sendkey shift-f10"); }));
         tools.addView(actionButton("Type…", TILE, this::typeDialog));
         return horizontal(tools);
     }
@@ -726,8 +726,8 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
         Runnable refresh = () -> {
             info.setText(mode[0] == 0 ? "Windows guest: open CMD first; output appears on the VM display."
                     : mode[0] == 1 ? "Android host shell: app sandbox, no root. Commands affect host files."
-                    : "QEMU monitor: read-only status commands; results in Diagnostics & QMP Log.");
-            input.setHint(mode[0] == 0 ? "Windows command" : mode[0] == 1 ? "Android shell command" : "query-status");
+                    : "QEMU monitor: HMP commands (sendkey shift-f10, info status); results in Diagnostics & QMP Log.");
+            input.setHint(mode[0] == 0 ? "Windows command" : mode[0] == 1 ? "Android shell command" : "sendkey shift-f10");
             output.setText("");
         };
         String[] names = {"Guest", "Host shell", "QMP"};
@@ -739,7 +739,7 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
                 .setView(panel).setNegativeButton("Close", null).create();
         keys.addView(actionButton("Open Windows CMD", TILE, () -> {
             dialog.dismiss();
-            console.combo(new int[] {0xffe1, 0xffc7});
+            if (service != null) service.command("hmp:sendkey shift-f10");
         }));
         keys.addView(actionButton("Run", TILE, () -> {
             String command = input.getText().toString();
@@ -750,11 +750,7 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
                 console.tapKey(0xff0d);
             } else if (mode[0] == 2) {
                 if (service == null) { output.setText("VM service unavailable"); return; }
-                if (!java.util.Arrays.asList("query-status", "query-blockstats", "query-cpus-fast", "cpu-diagnostics").contains(command.trim())) {
-                    output.setText("Supported: query-status, query-blockstats, query-cpus-fast, cpu-diagnostics");
-                    return;
-                }
-                service.command(command.trim());
+                service.command("hmp:" + command.trim());
                 output.setText("Requested. See Diagnostics & QMP Log.");
             } else {
                 if (shell[0] != null) { output.setText("A host command is already running."); return; }

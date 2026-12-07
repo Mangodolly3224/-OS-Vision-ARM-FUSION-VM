@@ -813,7 +813,9 @@ public final class VmLauncher {
                 () -> {
                     if (current != monitor) return;
                     try {
-                        if ("cpu-diagnostics".equals(command)) {
+                        if (command.startsWith("hmp:")) {
+                            listener.log(current.human(command.substring(4)).toString());
+                        } else if ("cpu-diagnostics".equals(command)) {
                             listener.log(current.execute("query-cpus-fast").toString());
                             listener.log(current.sampleAllCpus().raw);
                         } else {
