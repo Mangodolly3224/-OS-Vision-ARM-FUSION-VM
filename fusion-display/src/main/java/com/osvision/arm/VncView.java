@@ -66,6 +66,7 @@ public class VncView extends View {
         current = null;
         if (s != null) s.close();
         activeButton = 0;
+        synchronized (heldKeys) { heldKeys.clear(); }
         synchronized (frameLock) {
             frame = null;
         }
@@ -279,9 +280,11 @@ public class VncView extends View {
                 });
     }
 
+    private final java.util.Map<Integer,Integer> heldKeys = new java.util.HashMap<>();
     public boolean forwardKey(KeyEvent event) {
         Session session = current;
         if (session == null || session.closed) return false;
+        if (event.getAction() != KeyEvent.ACTION_DOWN && event.getAction() != KeyEvent.ACTION_UP) return false;
         int symbol;
         switch (event.getKeyCode()) {
             case KeyEvent.KEYCODE_SHIFT_LEFT: symbol = 0xffe1; break;
@@ -290,6 +293,27 @@ public class VncView extends View {
             case KeyEvent.KEYCODE_CTRL_RIGHT: symbol = 0xffe4; break;
             case KeyEvent.KEYCODE_ALT_LEFT: symbol = 0xffe9; break;
             case KeyEvent.KEYCODE_ALT_RIGHT: symbol = 0xffea; break;
+            case KeyEvent.KEYCODE_FORWARD_DEL: symbol = 0xffff; break;
+            case KeyEvent.KEYCODE_INSERT: symbol = 0xff63; break;
+            case KeyEvent.KEYCODE_MOVE_HOME: symbol = 0xff50; break;
+            case KeyEvent.KEYCODE_MOVE_END: symbol = 0xff57; break;
+            case KeyEvent.KEYCODE_PAGE_UP: symbol = 0xff55; break;
+            case KeyEvent.KEYCODE_PAGE_DOWN: symbol = 0xff56; break;
+            case KeyEvent.KEYCODE_CAPS_LOCK: symbol = 0xffe5; break;
+            case KeyEvent.KEYCODE_NUM_LOCK: symbol = 0xff7f; break;
+            case KeyEvent.KEYCODE_SCROLL_LOCK: symbol = 0xff14; break;
+            case KeyEvent.KEYCODE_SYSRQ: symbol = 0xff61; break;
+            case KeyEvent.KEYCODE_BREAK: symbol = 0xff13; break;
+            case KeyEvent.KEYCODE_META_LEFT: symbol = 0xffeb; break;
+            case KeyEvent.KEYCODE_META_RIGHT: symbol = 0xffec; break;
+            case KeyEvent.KEYCODE_MENU: symbol = 0xff67; break;
+            case KeyEvent.KEYCODE_NUMPAD_ENTER: symbol = 0xff8d; break;
+            case KeyEvent.KEYCODE_NUMPAD_ADD: symbol = 0xffab; break;
+            case KeyEvent.KEYCODE_NUMPAD_SUBTRACT: symbol = 0xffad; break;
+            case KeyEvent.KEYCODE_NUMPAD_MULTIPLY: symbol = 0xffaa; break;
+            case KeyEvent.KEYCODE_NUMPAD_DIVIDE: symbol = 0xffaf; break;
+            case KeyEvent.KEYCODE_NUMPAD_DOT: symbol = 0xffae; break;
+            case KeyEvent.KEYCODE_NUMPAD_EQUALS: symbol = 0xffbd; break;
             case KeyEvent.KEYCODE_ESCAPE:
                 symbol = 0xff1b;
                 break;
@@ -319,14 +343,22 @@ public class VncView extends View {
                     symbol = 0xffbe + event.getKeyCode() - KeyEvent.KEYCODE_F1;
                     break;
                 }
-                int character = event.getUnicodeChar();
+                if (event.getKeyCode() >= KeyEvent.KEYCODE_NUMPAD_0 && event.getKeyCode() <= KeyEvent.KEYCODE_NUMPAD_9) { symbol = 0xffb0 + event.getKeyCode() - KeyEvent.KEYCODE_NUMPAD_0; break; }
+                int character = event.getUnicodeChar(0);
                 if (character <= 0) return false;
                 symbol = character <= 255 ? character : 0x01000000 | character;
+        }
+        final boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+        final int key = event.getKeyCode();
+        final int mapped;
+        synchronized (heldKeys) {
+            if (down) { heldKeys.put(key, symbol); mapped = symbol; }
+            else { Integer old = heldKeys.remove(key); mapped = old == null ? symbol : old; }
         }
         input.execute(
                 () -> {
                     try {
-                        sendKey(session, symbol, event.getAction() == KeyEvent.ACTION_DOWN);
+                        sendKey(session, mapped, down);
                     } catch (IOException error) {
                         session.close();
                     }

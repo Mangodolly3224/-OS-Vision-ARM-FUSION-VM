@@ -329,7 +329,7 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
                         "Ctrl+Alt+Del",
                         TILE,
                         () -> console.combo(new int[] {0xffe3, 0xffe9, 0xffff})));
-        tools.addView(actionButton("Shift+F10", TILE, () -> { if (service != null) service.command("hmp:sendkey shift-f10"); }));
+        tools.addView(actionButton("Shift+F10", TILE, () -> { if (service != null) service.command("hmp:sendkey shift-f10 500"); }));
         tools.addView(actionButton("Type…", TILE, this::typeDialog));
         return horizontal(tools);
     }
@@ -739,13 +739,14 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
                 .setView(panel).setNegativeButton("Close", null).create();
         keys.addView(actionButton("Open Windows CMD", TILE, () -> {
             dialog.dismiss();
-            if (service != null) service.command("hmp:sendkey shift-f10");
+            if (service != null) service.command("hmp:sendkey shift-f10 500");
         }));
         keys.addView(actionButton("Run", TILE, () -> {
             String command = input.getText().toString();
             if (command.trim().isEmpty()) return;
             if (mode[0] == 0) {
                 dialog.dismiss();
+                console.requestFocus();
                 command.codePoints().forEach(cp -> console.tapKey(cp <= 255 ? cp : 0x01000000 | cp));
                 console.tapKey(0xff0d);
             } else if (mode[0] == 2) {
@@ -759,6 +760,7 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
                     Process p = new ProcessBuilder("/system/bin/sh", "-c", command)
                             .directory(getFilesDir()).redirectErrorStream(true).start();
                     shell[0] = p;
+                    p.getOutputStream().close();
                     new Thread(() -> {
                         StringBuilder tail = new StringBuilder();
                         try (java.io.InputStreamReader reader = new java.io.InputStreamReader(p.getInputStream(), java.nio.charset.StandardCharsets.UTF_8)) {
@@ -812,7 +814,8 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (console.hasFocus()
+        if (console != null
+                && (console.hasFocus() || (event.getDevice() != null && !event.getDevice().isVirtual() && (event.getSource() & android.view.InputDevice.SOURCE_KEYBOARD) == android.view.InputDevice.SOURCE_KEYBOARD && !(getCurrentFocus() instanceof EditText)))
                 && event.getKeyCode() != KeyEvent.KEYCODE_BACK
                 && console.forwardKey(event)) return true;
         return super.dispatchKeyEvent(event);
