@@ -129,7 +129,7 @@ public final class FusionPolicy {
     }
 
     public static String armAcceleration(int available, boolean singleThread) {
-        int cache = singleThread ? 32 : (available >= 6144 ? 128 : available >= 3072 ? 64 : 32);
+        int cache = singleThread ? 32 : (available >= 6144 ? 128 : available >= 3072 ? 96 : 32);
         return "tcg,thread=" + (singleThread ? "single" : "multi") + ",tb-size=" + cache;
     }
 

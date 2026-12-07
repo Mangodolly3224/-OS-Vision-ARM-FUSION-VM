@@ -162,7 +162,7 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
 
         LinearLayout titleRow = row();
         topChrome.addView(titleRow);
-        title = label("", 18, TEXT);
+        title = label("OS Vision Computer 1.0", 18, TEXT);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         titleRow.addView(title, new LinearLayout.LayoutParams(0, dp(34), 1));
 
@@ -173,6 +173,14 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
 
         hardware = label("", 12, MUTED);
         topChrome.addView(hardware, new LinearLayout.LayoutParams(-1, dp(22)));
+        LinearLayout menu = row();
+        menu.addView(actionButton("System", CHROME, this::powerMenu));
+        menu.addView(actionButton("Settings", CHROME, this::fusionSettingsGrid));
+        menu.addView(actionButton("View", CHROME, () -> { if (logPanel != null) logPanel.setVisibility(logPanel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE); }));
+        menu.addView(actionButton("Tools", CHROME, this::virtualMachineMenu));
+        menu.addView(actionButton("Debug", CHROME, this::terminalDialog));
+        menu.addView(actionButton("Help", CHROME, () -> new AlertDialog.Builder(this).setTitle("OS Vision Computer 1.0").setMessage("QEMU ARM64 / MTTCG. Pause and resume via System. Hardware changes require restart. PCSX2-inspired interface.").setPositiveButton("OK", null).show()));
+        topChrome.addView(horizontal(menu));
         topChrome.addView(fusionToolbar());
 
         LinearLayout body = row();
