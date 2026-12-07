@@ -28,7 +28,7 @@ with ZipFile(sys.argv[1]) as apk:
         image.seek(32769)
         assert image.read(5) == b"CD001"
     with ZipFile(BytesIO(apk.read(prefix + "qemu-data.zip"))) as resources:
-        assert {"keymaps/en-us", "vgabios-ramfb.bin"} <= set(resources.namelist())
+        assert {"keymaps/en-us", "vgabios-ramfb.bin", "vgabios-stdvga.bin"} <= set(resources.namelist())
     libraries = [name for name in names if name.startswith("lib/") and name.endswith(".so")]
     assert "lib/arm64-v8a/libqemuengine.so" in libraries
     for library in libraries:

@@ -99,9 +99,9 @@ def package(prefix, target):
 
     add(prefix / "bin/qemu-system-aarch64", "libqemuengine.so")
     data = prefix / "share/qemu"
-    required = [data / "vgabios-ramfb.bin", *sorted((data / "keymaps").glob("*"))]
+    required = [data / "vgabios-ramfb.bin", data / "vgabios-stdvga.bin", *sorted((data / "keymaps").glob("*"))]
     if len(required) < 2 or not all(path.is_file() for path in required):
-        raise ValueError("QEMU ramfb ROM or keymaps are missing")
+        raise ValueError("QEMU VGA/RAMFB ROM or keymaps are missing")
     with ZipFile(assets / "qemu-data.zip", "w", ZIP_DEFLATED) as archive:
         for path in required:
             archive.write(path, path.relative_to(data))

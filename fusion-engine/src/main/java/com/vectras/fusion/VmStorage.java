@@ -69,8 +69,8 @@ final class VmStorage {
     }
 
     private void unpackResources() throws IOException {
-        File ready = new File(resources, ".complete");
-        if (ready.isFile()) return;
+        File ready = new File(resources, ".complete-vga");
+        if (ready.isFile() && new File(resources, "vgabios-stdvga.bin").isFile()) return;
         try (ZipInputStream zip =
                 new ZipInputStream(context.getAssets().open("fusion/qemu-data.zip"))) {
             for (ZipEntry entry; (entry = zip.getNextEntry()) != null; ) {
@@ -84,7 +84,8 @@ final class VmStorage {
                 zip.closeEntry();
             }
         }
-        if (!ready.createNewFile()) throw new IOException("Could not mark QEMU resources ready");
+        if (!new File(resources, "vgabios-stdvga.bin").isFile()) throw new IOException("Missing standard VGA ROM");
+        if (!ready.isFile() && !ready.createNewFile()) throw new IOException("Could not mark QEMU resources ready");
     }
 
     private static void copy(InputStream input, File destination) throws IOException {
