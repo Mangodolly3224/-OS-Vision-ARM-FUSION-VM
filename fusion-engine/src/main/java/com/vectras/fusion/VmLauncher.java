@@ -23,7 +23,10 @@ public final class VmLauncher {
         INSTALLER,
         FIRMWARE,
         PROBE,
-        UEFI_MEDIA_PROBE
+        UEFI_MEDIA_PROBE,
+        INSTALLER_VGA,
+        INSTALLER_SCSI,
+        INSTALLER_N1
     }
 
     public interface Listener {
@@ -93,6 +96,10 @@ public final class VmLauncher {
                 });
     }
 
+    private static boolean installerBoot(Boot boot) {
+        return boot == Boot.INSTALLER || boot == Boot.INSTALLER_VGA || boot == Boot.INSTALLER_SCSI || boot == Boot.INSTALLER_N1;
+    }
+
     private void launch(String id, Boot boot, int memory, int cores) {
         File display = new File(context.getCacheDir(), "fusion-rfb.sock");
         File qmp = new File(context.getCacheDir(), "fusion-qmp.sock");
@@ -114,7 +121,7 @@ public final class VmLauncher {
                                     "-machine",
                                     "virt,gic-version=3,virtualization=off,highmem=on",
                                     "-cpu",
-                                    (boot == Boot.INSTALLER || boot == Boot.DISK) ? "max,pauth-impdef=on" : "cortex-a72",
+                                    boot == Boot.INSTALLER_N1 ? "neoverse-n1" : (installerBoot(boot) || boot == Boot.DISK) ? "max,pauth-impdef=on" : "cortex-a72",
                                     "-accel",
                                     FusionPolicy.armAcceleration(memory),
                                     "-smp",
@@ -124,7 +131,7 @@ public final class VmLauncher {
                                     "-display",
                                     "none",
                                     "-device",
-                                    "ramfb",
+                                    boot == Boot.INSTALLER_VGA ? "VGA" : "ramfb",
                                     "-vnc",
                                     "unix:" + display,
                                     "-qmp",
@@ -186,7 +193,7 @@ public final class VmLauncher {
                             || line.contains("OS Vision UEFI media probe reached entry")) {
                         listener.status("Probe passed");
                     }
-                    listener.log(line);
+                    listener.log(line.replaceAll("\\u001B\\\\[[0-9;= ?]*[A-Za-z]", ""));
                 }
             }
             int exit = child.waitFor();
@@ -211,11 +218,13 @@ public final class VmLauncher {
             return;
         }
         File disk = new File(profile, "system.qcow2");
-        if (boot == Boot.INSTALLER) {
+        if (installerBoot(boot)) {
             File iso = new File(profile, "installer.iso");
             if (!iso.isFile()) throw new IOException("Import an ARM64 installer before starting.");
             if (!disk.isFile()) QcowCreator.create(disk);
-            attachInstaller(args, iso);
+            if (boot == Boot.INSTALLER_SCSI) {
+                args.addAll(Arrays.asList("-device", "virtio-scsi-pci,id=installscsi", "-drive", "if=none,id=installer,media=cdrom,readonly=on,format=raw,file=" + iso, "-device", "scsi-cd,bus=installscsi.0,drive=installer,bootindex=1"));
+            } else attachInstaller(args, iso);
         }
         if (!disk.isFile())
             throw new IOException("This VM has no system disk. Start with an installer.");

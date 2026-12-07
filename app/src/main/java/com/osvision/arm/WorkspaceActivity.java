@@ -188,7 +188,10 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
             "ARM64 installer",
             "UEFI firmware",
             "Framebuffer probe",
-            "UEFI media probe"
+            "UEFI media probe",
+            "Installer — VGA display",
+            "Installer — SCSI optical drive",
+            "Installer — Neoverse N1 CPU"
         };
         new AlertDialog.Builder(this)
                 .setTitle("Start virtual machine")
