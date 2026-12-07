@@ -138,6 +138,10 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
         actions.addView(button("Power", this::powerMenu));
         actions.addView(button("Hardware", this::hardwareDialog));
         actions.addView(button("Install media", this::pickInstaller));
+        actions.addView(button("Reset UEFI", () -> {
+            if (!available()) return;
+            new AlertDialog.Builder(this).setTitle("Reset UEFI settings").setMessage("Back up firmware variables and start with clean settings. Your disk and ISO are preserved.").setNegativeButton("Cancel", null).setPositiveButton("Reset", (d, i) -> launcher.resetFirmware(selected)).show();
+        }));
         actions.addView(
                 button(
                         "Diagnostics",

@@ -163,7 +163,19 @@ public final class VmLauncher {
             if (cancel) child.destroy();
             monitor = new QmpController(qmp);
             listener.console(display, child);
-            listener.status("Starting guest");
+            listener.status("Guest process started");
+            controls.execute(() -> {
+                for (int attempt = 0; attempt < 15 && child.isAlive() && process == child; attempt++) {
+                    try {
+                        Thread.sleep(1000);
+                        QmpController current = monitor;
+                        if (current == null || process != child) return;
+                        listener.log("QMP boot status: " + current.execute("query-status"));
+                        return;
+                    } catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
+                    catch (Exception e) { if (attempt == 14) listener.log("QMP boot monitor unavailable: " + e.getMessage()); }
+                }
+            });
             try (BufferedReader output =
                     new BufferedReader(
                             new InputStreamReader(
@@ -239,6 +251,23 @@ public final class VmLauncher {
         if (info.lowMemory || memory > FusionPolicy.autoMemory(available)) {
             listener.log("RAM warning: requested " + memory + " MiB; Android currently reports " + available + " MiB available. Starting with requested RAM; Android may terminate the VM under memory pressure.");
         }
+    }
+
+    public void resetFirmware(String id) {
+        if (busy) return;
+        busy = true;
+        listener.status("Resetting firmware");
+        worker.execute(() -> {
+            try {
+                File vars = new File(profile(id), "vars-600.fd");
+                if (vars.isFile()) {
+                    File backup = new File(vars.getParentFile(), "vars-backup-" + System.currentTimeMillis() + ".fd");
+                    Files.move(vars.toPath(), backup.toPath());
+                    listener.log("UEFI variables backed up; next boot uses clean firmware settings. Disk and ISO unchanged.");
+                } else listener.log("No saved UEFI variables to reset.");
+            } catch (Exception e) { listener.log("Firmware reset failed: " + e.getMessage()); }
+            finally { busy = false; listener.status("Powered off"); }
+        });
     }
 
     public void command(String command) {
