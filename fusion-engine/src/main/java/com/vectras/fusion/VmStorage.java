@@ -99,7 +99,7 @@ final class VmStorage {
             return new File(root700, "code-alt.fd");
         }
         if (firmwareProfile == VmLauncher.FirmwareProfile.CUSTOM) {
-            return new File(profile, "code-custom.fd");
+            return new File(customGeneration(), "code-custom.fd");
         }
         return firmware;
     }
@@ -109,7 +109,7 @@ final class VmStorage {
             return new File(profile, "vars-alt-700.fd");
         }
         if (firmwareProfile == VmLauncher.FirmwareProfile.CUSTOM) {
-            return new File(profile, "vars-custom-700.fd");
+            return new File(customGeneration(), "vars-custom-700.fd");
         }
         return vars;
     }
@@ -161,29 +161,37 @@ final class VmStorage {
         validateFirmwarePair(targetCode, targetVars);
     }
 
-    void importCustomFirmwarePair(Uri codeSource, Uri varsSource) throws IOException {
-        File stagedCode = new File(profile, "code-custom.fd.staged");
-        File stagedVars = new File(profile, "vars-custom-700.fd.staged");
+    private File customGeneration() {
+        File pointer = new File(profile, "custom-firmware.current");
+        if (!pointer.exists()) return profile;
         try {
-            copyFromUri(codeSource, stagedCode, PFLASH_BANK_BYTES);
-            copyFromUri(varsSource, stagedVars, PFLASH_BANK_BYTES);
-            validateFirmwarePair(stagedCode, stagedVars);
+            String name = new String(Files.readAllBytes(pointer.toPath()), StandardCharsets.US_ASCII).trim();
+            if (!name.matches("firmware-gen-[a-zA-Z0-9-]+")) throw new IOException("Invalid firmware generation");
+            return new File(profile, name);
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot read custom firmware pointer", e);
+        }
+    }
 
-            File finalCode = firmwareFile(VmLauncher.FirmwareProfile.CUSTOM);
-            File finalVars = varsFile(VmLauncher.FirmwareProfile.CUSTOM);
-            Files.move(
-                    stagedCode.toPath(),
-                    finalCode.toPath(),
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING);
-            Files.move(
-                    stagedVars.toPath(),
-                    finalVars.toPath(),
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING);
+    void importCustomFirmwarePair(Uri codeSource, Uri varsSource) throws IOException {
+        Files.createDirectories(profile.toPath());
+        File generation = Files.createTempDirectory(profile.toPath(), "firmware-gen-").toFile();
+        File code = new File(generation, "code-custom.fd");
+        File vars = new File(generation, "vars-custom-700.fd");
+        boolean published = false;
+        try {
+            copyFromUri(codeSource, code, PFLASH_BANK_BYTES);
+            copyFromUri(varsSource, vars, PFLASH_BANK_BYTES);
+            validateFirmwarePair(code, vars);
+            byte[] pointer = generation.getName().getBytes(StandardCharsets.US_ASCII);
+            copy(new java.io.ByteArrayInputStream(pointer), new File(profile, "custom-firmware.current"));
+            published = true;
         } finally {
-            Files.deleteIfExists(stagedCode.toPath());
-            Files.deleteIfExists(stagedVars.toPath());
+            if (!published) {
+                Files.deleteIfExists(code.toPath());
+                Files.deleteIfExists(vars.toPath());
+                Files.deleteIfExists(generation.toPath());
+            }
         }
     }
 
@@ -385,7 +393,7 @@ final class VmStorage {
             if (size >= 0 && size > destination.getParentFile().getUsableSpace()) {
                 throw new IOException("Free storage is smaller than the selected image.");
             }
-            copy(input, destination);
+            copy(input, destination, exactRequiredBytes);
         }
     }
 
@@ -443,16 +451,24 @@ final class VmStorage {
     }
 
     private static void copy(InputStream input, File destination) throws IOException {
+        copy(input, destination, -1L);
+    }
+
+    private static void copy(InputStream input, File destination, long exactBytes) throws IOException {
         Files.createDirectories(destination.getParentFile().toPath());
         File temp = File.createTempFile("fusion-", ".partial", destination.getParentFile());
         try {
             try (FileOutputStream output = new FileOutputStream(temp)) {
                 byte[] buffer = new byte[256 * 1024];
+                long total = 0;
                 for (int size; (size = input.read(buffer)) != -1; ) {
                     if (Thread.currentThread().isInterrupted())
                         throw new IOException("Copy cancelled");
+                    total += size;
+                    if (exactBytes > 0 && total > exactBytes) throw new IOException("Firmware exceeds required bank size");
                     output.write(buffer, 0, size);
                 }
+                if (exactBytes > 0 && total != exactBytes) throw new IOException("Firmware bank size mismatch");
                 output.getFD().sync();
             }
             Files.move(

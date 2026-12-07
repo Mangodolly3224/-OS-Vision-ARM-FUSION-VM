@@ -45,6 +45,13 @@ public final class QmpController {
         }
     }
 
+    private static final class Session implements AutoCloseable {
+        final LocalSocket socket;
+        final BufferedReader input;
+        Session(LocalSocket socket, BufferedReader input) { this.socket = socket; this.input = input; }
+        public void close() throws IOException { socket.close(); }
+    }
+
     private final File endpoint;
 
     public QmpController(File endpoint) {
@@ -70,7 +77,8 @@ public final class QmpController {
         JSONArray devices = reply.optJSONArray("return");
         long bytes = 0L;
         long ops = 0L;
-        if (devices != null) {
+        if (devices == null) throw new IOException("Incomplete blockstats");
+        {
             for (int i = 0; i < devices.length(); i++) {
                 JSONObject dev = devices.optJSONObject(i);
                 if (dev == null) continue;
@@ -88,10 +96,9 @@ public final class QmpController {
      * 'cpu <index>' selection persists into the subsequent 'info registers' command.
      */
     public synchronized CpuSample sampleAllCpus() throws Exception {
-        try (LocalSocket socket = openAndNegotiate()) {
-            BufferedReader input =
-                    new BufferedReader(
-                            new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+        try (Session session = openAndNegotiate()) {
+            LocalSocket socket = session.socket;
+            BufferedReader input = session.input;
             JSONObject cpuListReply =
                     request(socket, input, "cpus-list", "query-cpus-fast", null);
             JSONArray cpus = cpuListReply.optJSONArray("return");
@@ -103,7 +110,8 @@ public final class QmpController {
             if (cpus != null && cpus.length() > 0) {
                 for (int i = 0; i < cpus.length(); i++) {
                     JSONObject cpuObj = cpus.optJSONObject(i);
-                    int cpuIndex = cpuObj != null ? cpuObj.optInt("cpu-index", i) : i;
+                    if (cpuObj == null || !cpuObj.has("cpu-index")) throw new IOException("Malformed vCPU entry");
+                    int cpuIndex = cpuObj.getInt("cpu-index");
                     
                     String regDump =
                             request(
@@ -157,15 +165,14 @@ public final class QmpController {
     }
 
     private synchronized JSONObject execute(String command, JSONObject arguments) throws Exception {
-        try (LocalSocket socket = openAndNegotiate()) {
-            BufferedReader input =
-                    new BufferedReader(
-                            new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+        try (Session session = openAndNegotiate()) {
+            LocalSocket socket = session.socket;
+            BufferedReader input = session.input;
             return request(socket, input, "cmd-" + command, command, arguments);
         }
     }
 
-    private LocalSocket openAndNegotiate() throws Exception {
+    private Session openAndNegotiate() throws Exception {
         LocalSocket socket = new LocalSocket();
         try {
             socket.connect(
@@ -180,7 +187,7 @@ public final class QmpController {
                 throw new IOException("QEMU monitor greeting missing");
             }
             request(socket, input, "cap-init", "qmp_capabilities", null);
-            return socket;
+            return new Session(socket, input);
         } catch (Exception e) {
             try {
                 socket.close();
