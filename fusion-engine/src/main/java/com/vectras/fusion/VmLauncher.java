@@ -195,7 +195,7 @@ public final class VmLauncher {
                             || line.contains("OS Vision UEFI media probe reached entry")) {
                         listener.status("Probe passed");
                     }
-                    listener.log(line.replaceAll("\\u001B\\\\[[0-9;= ?]*[A-Za-z]", ""));
+                    listener.log(line);
                 }
             }
             int exit = child.waitFor();
