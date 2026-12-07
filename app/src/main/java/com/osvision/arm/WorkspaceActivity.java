@@ -119,13 +119,21 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
         workstation.addView(console, new LinearLayout.LayoutParams(-1, 0, 1));
         workstation.addView(inputBar());
 
+        LinearLayout logTools = row();
+        logTools.addView(label("Live VM log", 13, ACCENT));
+        logTools.addView(button("Copy", () -> {
+            android.content.ClipboardManager clipboard = getSystemService(android.content.ClipboardManager.class);
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Fusion VM log", diagnostics.toString()));
+            Toast.makeText(this, "Log copied", Toast.LENGTH_SHORT).show();
+        }));
+        workstation.addView(logTools);
         logPanel = new ScrollView(this);
         logs = label("", 12, MUTED);
         logs.setTypeface(Typeface.MONOSPACE);
         logs.setTextIsSelectable(true);
         logPanel.addView(logs);
         workstation.addView(logPanel, new LinearLayout.LayoutParams(-1, dp(110)));
-        logPanel.setVisibility(View.GONE);
+        logPanel.setVisibility(View.VISIBLE);
         refreshMachine();
         updateLibraryVisibility();
         setContentView(root);
@@ -135,6 +143,7 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
         LinearLayout actions = row();
         actions.addView(button("Library", this::chooseMachine));
         actions.addView(button("Start", this::bootMenu));
+        actions.addView(button("Logs", () -> logPanel.setVisibility(logPanel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE)));
         actions.addView(button("Power", this::powerMenu));
         actions.addView(button("Hardware", this::hardwareDialog));
         actions.addView(button("Install media", this::pickInstaller));
@@ -189,6 +198,7 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
                             VmLauncher.Boot boot = VmLauncher.Boot.values()[i];
                             diagnostics.setLength(0);
                             logs.setText("");
+                            logPanel.setVisibility(View.VISIBLE);
                             boolean diagnostic =
                                     boot == VmLauncher.Boot.PROBE
                                             || boot == VmLauncher.Boot.UEFI_MEDIA_PROBE;
@@ -404,9 +414,10 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
                 () -> {
                     if (disposed) return;
                     diagnostics.append(text).append('\n');
-                    if (diagnostics.length() > 12000)
-                        diagnostics.delete(0, diagnostics.length() - 12000);
+                    if (diagnostics.length() > 64000)
+                        diagnostics.delete(0, diagnostics.length() - 64000);
                     logs.setText(diagnostics);
+                    logPanel.post(() -> logPanel.fullScroll(View.FOCUS_DOWN));
                     if (text.startsWith("VM failed")
                             || text.startsWith("Import failed")
                             || text.startsWith("QEMU exited")) {
