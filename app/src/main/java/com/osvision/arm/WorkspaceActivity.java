@@ -146,6 +146,7 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
         actions.addView(button("Logs", () -> logPanel.setVisibility(logPanel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE)));
         actions.addView(button("Power", this::powerMenu));
         actions.addView(button("Disk I/O", () -> launcher.command("query-blockstats")));
+        actions.addView(button("CPU registers", () -> launcher.command("cpu-diagnostics")));
         actions.addView(button("VM status", () -> launcher.command("query-status")));
         actions.addView(button("Hardware", this::hardwareDialog));
         actions.addView(button("Install media", this::pickInstaller));
@@ -194,7 +195,9 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
             "Installer — VGA display",
             "Installer — SCSI optical drive",
             "Installer — Neoverse N1 CPU",
-            "Recovery — ISO only, single CPU"
+            "Recovery — ISO only, single CPU",
+            "Installer — Cortex A72 / GICv2 / single TCG",
+            "Installer — VirtIO GPU"
         };
         new AlertDialog.Builder(this)
                 .setTitle("Start virtual machine")

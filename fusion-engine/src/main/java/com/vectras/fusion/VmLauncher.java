@@ -27,7 +27,9 @@ public final class VmLauncher {
         INSTALLER_VGA,
         INSTALLER_SCSI,
         INSTALLER_N1,
-        RECOVERY_ISO
+        RECOVERY_ISO,
+        INSTALLER_A72,
+        INSTALLER_GPU
     }
 
     public interface Listener {
@@ -98,7 +100,7 @@ public final class VmLauncher {
     }
 
     private static boolean installerBoot(Boot boot) {
-        return boot == Boot.INSTALLER || boot == Boot.INSTALLER_VGA || boot == Boot.INSTALLER_SCSI || boot == Boot.INSTALLER_N1 || boot == Boot.RECOVERY_ISO;
+        return boot == Boot.INSTALLER || boot == Boot.INSTALLER_VGA || boot == Boot.INSTALLER_SCSI || boot == Boot.INSTALLER_N1 || boot == Boot.RECOVERY_ISO || boot == Boot.INSTALLER_A72 || boot == Boot.INSTALLER_GPU;
     }
 
     private void launch(String id, Boot boot, int memory, int cores) {
@@ -120,11 +122,11 @@ public final class VmLauncher {
                                     "-L",
                                     storage.resources.getPath(),
                                     "-machine",
-                                    "virt,gic-version=3,virtualization=off,highmem=on",
+                                    boot == Boot.INSTALLER_A72 ? "virt,gic-version=2,virtualization=off,highmem=on" : "virt,gic-version=3,virtualization=off,highmem=on",
                                     "-cpu",
-                                    boot == Boot.INSTALLER_N1 ? "neoverse-n1" : (installerBoot(boot) || boot == Boot.DISK) ? "max,pauth-impdef=on" : "cortex-a72",
+                                    boot == Boot.INSTALLER_A72 ? "cortex-a72" : boot == Boot.INSTALLER_N1 ? "neoverse-n1" : (installerBoot(boot) || boot == Boot.DISK) ? "max,pauth-impdef=on" : "cortex-a72",
                                     "-accel",
-                                    boot == Boot.RECOVERY_ISO ? "tcg,thread=single,tb-size=32" : FusionPolicy.armAcceleration(memory),
+                                    (boot == Boot.RECOVERY_ISO || boot == Boot.INSTALLER_A72) ? "tcg,thread=single,tb-size=32" : FusionPolicy.armAcceleration(memory),
                                     "-smp",
                                     Integer.toString(boot == Boot.RECOVERY_ISO ? 1 : cores),
                                     "-m",
@@ -132,7 +134,7 @@ public final class VmLauncher {
                                     "-display",
                                     "none",
                                     "-device",
-                                    boot == Boot.INSTALLER_VGA ? "VGA" : "ramfb",
+                                    boot == Boot.INSTALLER_GPU ? "virtio-gpu-pci" : boot == Boot.INSTALLER_VGA ? "VGA" : "ramfb",
                                     "-vnc",
                                     "unix:" + display,
                                     "-qmp",
@@ -263,6 +265,12 @@ public final class VmLauncher {
         ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
         manager.getMemoryInfo(info);
         int available = (int) (info.availMem >> 20);
+        listener.log("Physical RAM: " + (info.totalMem >> 20) + " MiB; available: " + available + " MiB");
+        try (BufferedReader reader = new BufferedReader(new java.io.FileReader("/proc/meminfo"))) {
+            for (String line; (line = reader.readLine()) != null;) {
+                if (line.startsWith("SwapTotal:") || line.startsWith("SwapFree:")) listener.log(line);
+            }
+        } catch (IOException e) { listener.log("Swap information unavailable: " + e.getMessage()); }
         if ((long) memory * 1024 * 1024 >= info.totalMem) {
             throw new IOException("Requested guest RAM exceeds physical memory.");
         }
@@ -295,7 +303,10 @@ public final class VmLauncher {
                 () -> {
                     if (current != monitor) return;
                     try {
-                        listener.log(current.execute(command).toString());
+                        if ("cpu-diagnostics".equals(command)) {
+                            listener.log(current.execute("query-cpus-fast").toString());
+                            listener.log(current.human("info registers").optString("return"));
+                        } else listener.log(current.execute(command).toString());
                         if ("stop".equals(command)) listener.status("Paused");
                         if ("cont".equals(command)) listener.status("Running");
                     } catch (Exception error) {
