@@ -244,6 +244,7 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
         actions.addView(actionButton("▶ Start", 0xff1d4f6b, this::bootMenu));
         actions.addView(actionButton("Power", TILE, this::powerMenu));
         actions.addView(actionButton("Virtual Machine ▾", TILE, this::virtualMachineMenu));
+        actions.addView(actionButton("Terminal", TILE, this::terminalDialog));
         actions.addView(actionButton("⚙ Settings", TILE, this::fusionSettingsGrid));
         actions.addView(
                 actionButton(
@@ -328,6 +329,7 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
                         "Ctrl+Alt+Del",
                         TILE,
                         () -> console.combo(new int[] {0xffe3, 0xffe9, 0xffff})));
+        tools.addView(actionButton("Shift+F10", TILE, () -> console.combo(new int[] {0xffe1, 0xffc7})));
         tools.addView(actionButton("Type…", TILE, this::typeDialog));
         return horizontal(tools);
     }
@@ -698,6 +700,98 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
                 service.importCustomFirmwarePair(selected, name(selected), codeUri, data.getData());
             }
         }
+    }
+
+    private void terminalDialog() {
+        LinearLayout panel = column();
+        panel.setPadding(dp(12), dp(8), dp(12), dp(8));
+        LinearLayout tabs = row();
+        panel.addView(horizontal(tabs));
+        TextView info = label("", 12, TEXT);
+        panel.addView(info);
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        panel.addView(input);
+        TextView output = label("", 12, TEXT);
+        output.setTypeface(Typeface.MONOSPACE);
+        output.setTextIsSelectable(true);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(output);
+        panel.addView(scroll, new LinearLayout.LayoutParams(-1, dp(220)));
+        LinearLayout keys = row();
+        panel.addView(horizontal(keys));
+        final int[] mode = {0};
+        final Process[] shell = {null};
+        final boolean[] closed = {false};
+        Runnable refresh = () -> {
+            info.setText(mode[0] == 0 ? "Windows guest: open CMD first; output appears on the VM display."
+                    : mode[0] == 1 ? "Android host shell: app sandbox, no root. Commands affect host files."
+                    : "QEMU monitor: read-only status commands; results in Diagnostics & QMP Log.");
+            input.setHint(mode[0] == 0 ? "Windows command" : mode[0] == 1 ? "Android shell command" : "query-status");
+            output.setText("");
+        };
+        String[] names = {"Guest", "Host shell", "QMP"};
+        for (int i = 0; i < names.length; i++) {
+            final int index = i;
+            tabs.addView(actionButton(names[i], TILE, () -> { mode[0] = index; refresh.run(); }));
+        }
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Terminal")
+                .setView(panel).setNegativeButton("Close", null).create();
+        keys.addView(actionButton("Open Windows CMD", TILE, () -> {
+            dialog.dismiss();
+            console.combo(new int[] {0xffe1, 0xffc7});
+        }));
+        keys.addView(actionButton("Run", TILE, () -> {
+            String command = input.getText().toString();
+            if (command.trim().isEmpty()) return;
+            if (mode[0] == 0) {
+                dialog.dismiss();
+                command.codePoints().forEach(cp -> console.tapKey(cp <= 255 ? cp : 0x01000000 | cp));
+                console.tapKey(0xff0d);
+            } else if (mode[0] == 2) {
+                if (service == null) { output.setText("VM service unavailable"); return; }
+                if (!java.util.Arrays.asList("query-status", "query-blockstats", "query-cpus-fast", "cpu-diagnostics").contains(command.trim())) {
+                    output.setText("Supported: query-status, query-blockstats, query-cpus-fast, cpu-diagnostics");
+                    return;
+                }
+                service.command(command.trim());
+                output.setText("Requested. See Diagnostics & QMP Log.");
+            } else {
+                if (shell[0] != null) { output.setText("A host command is already running."); return; }
+                output.setText("$ " + command + "\n");
+                try {
+                    Process p = new ProcessBuilder("/system/bin/sh", "-c", command)
+                            .directory(getFilesDir()).redirectErrorStream(true).start();
+                    shell[0] = p;
+                    new Thread(() -> {
+                        StringBuilder tail = new StringBuilder();
+                        try (java.io.InputStreamReader reader = new java.io.InputStreamReader(p.getInputStream(), java.nio.charset.StandardCharsets.UTF_8)) {
+                            char[] buffer = new char[2048];
+                            int n;
+                            while ((n = reader.read(buffer)) != -1) {
+                                tail.append(buffer, 0, n);
+                                if (tail.length() > 16000) tail.delete(0, tail.length() - 16000);
+                            }
+                            tail.append("\nExit: ").append(p.waitFor());
+                        } catch (Exception e) { tail.append("\n").append(e.getMessage()); }
+                        String result = tail.toString();
+                        runOnUiThread(() -> {
+                            if (shell[0] == p) shell[0] = null;
+                            if (!closed[0] && mode[0] == 1) output.setText(result);
+                        });
+                    }, "fusion-host-shell").start();
+                } catch (Exception e) { output.setText(e.toString()); }
+            }
+        }));
+        keys.addView(actionButton("Stop host command", TILE, () -> {
+            if (shell[0] != null) shell[0].destroy();
+        }));
+        dialog.setOnDismissListener(d -> {
+            closed[0] = true;
+            if (shell[0] != null) shell[0].destroy();
+        });
+        refresh.run();
+        dialog.show();
     }
 
     private void typeDialog() {
