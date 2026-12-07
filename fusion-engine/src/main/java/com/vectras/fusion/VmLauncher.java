@@ -234,8 +234,11 @@ public final class VmLauncher {
         ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
         manager.getMemoryInfo(info);
         int available = (int) (info.availMem >> 20);
+        if ((long) memory * 1024 * 1024 >= info.totalMem) {
+            throw new IOException("Requested guest RAM exceeds physical memory.");
+        }
         if (info.lowMemory || memory > FusionPolicy.autoMemory(available)) {
-            throw new IOException("Available RAM is too low. Reduce the VM memory and try again.");
+            listener.log("RAM warning: requested " + memory + " MiB; Android currently reports " + available + " MiB available. Starting with requested RAM; Android may terminate the VM under memory pressure.");
         }
     }
 
