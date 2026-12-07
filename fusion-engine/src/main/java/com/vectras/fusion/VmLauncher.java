@@ -112,9 +112,9 @@ public final class VmLauncher {
                                     "-L",
                                     storage.resources.getPath(),
                                     "-machine",
-                                    "virt,gic-version=3",
+                                    "virt,gic-version=3,virtualization=off,highmem=on",
                                     "-cpu",
-                                    "cortex-a72",
+                                    (boot == Boot.INSTALLER || boot == Boot.DISK) ? "max,pauth-impdef=on" : "cortex-a72",
                                     "-accel",
                                     FusionPolicy.armAcceleration(memory),
                                     "-smp",
@@ -152,6 +152,7 @@ public final class VmLauncher {
                                 "usb-tablet,bus=usb.0"));
                 configureStorage(args, profile, storage, boot);
             }
+            listener.log("Boot configuration: " + args);
             if (cancel) return;
             ProcessBuilder launcher =
                     new ProcessBuilder(args).directory(profile).redirectErrorStream(true);
@@ -221,9 +222,7 @@ public final class VmLauncher {
                         "-drive",
                         "if=none,id=installer,media=cdrom,readonly=on,format=raw,file=" + iso,
                         "-device",
-                        "virtio-scsi-pci,id=scsi",
-                        "-device",
-                        "scsi-cd,bus=scsi.0,drive=installer,bootindex=1"));
+                        "usb-storage,bus=usb.0,drive=installer,removable=on,bootindex=1"));
     }
 
     private void validateHardware(int memory, int cores) throws IOException {
