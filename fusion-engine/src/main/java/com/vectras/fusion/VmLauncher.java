@@ -87,7 +87,7 @@ public final class VmLauncher {
         default void stallCleared() {}
     }
 
-    private static final int STALL_POLL_SECONDS = 15;
+    private static final int STALL_POLL_SECONDS = 30;
     private static final int STALL_BOOT_GRACE_SECONDS = 45;
 
     private final Context context;

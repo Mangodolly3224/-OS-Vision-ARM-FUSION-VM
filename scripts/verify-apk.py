@@ -14,7 +14,7 @@ STD_VARSTORE_GUID = bytes.fromhex("1636cfdd7532644198b6fe85707ffe7d")
 
 
 def is_uniform_bytes(buf):
-    return len(buf) > 0 and buf[0] in (0x00, 0xFF) and all(b == buf[0] for b in buf)
+    return len(buf) > 0 and buf[0] in (0x00, 0xFF) and buf.count(buf[0]) == len(buf)
 
 
 def parse_fv(data, label):
@@ -32,21 +32,42 @@ def parse_fv(data, label):
     return fs_guid, (hdr_len + 7) & ~7
 
 
+def find_code_volume(data):
+    pos = 0
+    while True:
+        sig = data.find(b"_FVH", pos)
+        if sig < 0:
+            raise AssertionError("CODE has no valid FFS firmware volume")
+        pos = sig + 4
+        start = sig - 0x28
+        if start < 0 or start % 8:
+            continue
+        header = data[start:start + 4096]
+        if len(header) < 72 or header[16:32] not in (FFS2_GUID, FFS3_GUID):
+            continue
+        try:
+            guid, off = parse_fv(header, "code")
+            length = struct.unpack_from("<Q", header, 32)[0]
+            if start + length <= len(data) and off < length:
+                return header
+        except (AssertionError, struct.error):
+            continue
+
+
 def verify_edk2_pair(code_bytes, vars_bytes):
     assert len(code_bytes) == PFLASH_BYTES, "code.fd must be 64 MiB"
     assert len(vars_bytes) == PFLASH_BYTES, "vars.fd must be 64 MiB"
     assert code_bytes != vars_bytes, "code.fd and vars.fd must not be identical"
-    assert not is_uniform_bytes(code_bytes[:4096]), "code.fd must not be blank"
-
-    code_guid, code_data_off = parse_fv(code_bytes[:4096], "code")
+    code_header = find_code_volume(code_bytes)
+    code_guid, code_data_off = parse_fv(code_header, "code")
     assert code_guid in (FFS2_GUID, FFS3_GUID), "code.fd must use FFS2 or FFS3 FileSystemGuid"
-    assert code_bytes[code_data_off : code_data_off + 16] not in (
+    assert code_header[code_data_off : code_data_off + 16] not in (
         AUTH_VARSTORE_GUID,
         STD_VARSTORE_GUID,
     ), "code.fd unexpectedly contains a Variable Store header"
 
     vars_prefix = vars_bytes[:4096]
-    if not is_uniform_bytes(vars_prefix):
+    if not is_uniform_bytes(vars_bytes):
         vars_guid, vars_data_off = parse_fv(vars_prefix, "vars")
         assert vars_guid in (
             SYSTEM_NV_DATA_FV_GUID,

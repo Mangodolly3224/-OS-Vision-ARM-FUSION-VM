@@ -212,7 +212,7 @@ final class VmStorage {
                     "Firmware mismatch: CODE and VARS point to identical files.");
         }
 
-        byte[] codeHeader = readPrefix(codeFile, HEADER_INSPECT_BYTES);
+        byte[] codeHeader = findCodeVolume(codeFile);
         byte[] varsHeader = readPrefix(varsFile, HEADER_INSPECT_BYTES);
 
         if (isUniformBytes(codeHeader, 0, codeHeader.length)) {
@@ -238,7 +238,7 @@ final class VmStorage {
                             + "): expected FFS2 or FFS3 Firmware File System GUID.");
         }
 
-        if (!isUniformBytes(varsHeader, 0, varsHeader.length)) {
+        if (!isBlankBank(varsFile)) {
             ParsedFirmwareVolume varsFv = parseFirmwareVolume(varsHeader, varsFile.getName());
             boolean isNvDataGuid = Arrays.equals(varsFv.fileSystemGuid, SYSTEM_NV_DATA_FV_GUID);
             boolean isFfsGuid =
@@ -263,6 +263,45 @@ final class VmStorage {
                                 + "): volume does not contain an EDK2 Variable Store or erased NVRAM region.");
             }
         }
+    }
+
+    private static boolean isBlankBank(File file) throws IOException {
+        try (FileInputStream in = new FileInputStream(file)) {
+            int first = in.read();
+            if (first != 0 && first != 255) return false;
+            byte[] chunk = new byte[256 * 1024];
+            for (int n; (n = in.read(chunk)) != -1;) {
+                for (int i = 0; i < n; i++) if ((chunk[i] & 255) != first) return false;
+            }
+            return true;
+        }
+    }
+
+    private static byte[] findCodeVolume(File file) throws IOException {
+        try (java.io.RandomAccessFile in = new java.io.RandomAccessFile(file, "r")) {
+            byte[] chunk = new byte[256 * 1024 + 72];
+            long size = in.length();
+            for (long base = 0; base + 72 <= size; base += 256 * 1024) {
+                in.seek(base);
+                int n = (int) Math.min(chunk.length, size - base);
+                in.readFully(chunk, 0, n);
+                for (int i = 0; i < 256 * 1024 && i + 72 <= n; i += 8) {
+                    if (chunk[i+40] != '_' || chunk[i+41] != 'F'
+                            || chunk[i+42] != 'V' || chunk[i+43] != 'H') continue;
+                    byte[] guid = Arrays.copyOfRange(chunk, i+16, i+32);
+                    if (!Arrays.equals(guid, FFS2_GUID) && !Arrays.equals(guid, FFS3_GUID)) continue;
+                    byte[] header = new byte[(int)Math.min(HEADER_INSPECT_BYTES, size-base-i)];
+                    in.seek(base+i);
+                    in.readFully(header);
+                    try {
+                        ParsedFirmwareVolume fv = parseFirmwareVolume(header, file.getName());
+                        long length = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN).getLong(32);
+                        if (length <= size-base-i && fv.dataOffset < length) return header;
+                    } catch (IOException ignored) { }
+                }
+            }
+        }
+        throw new IOException("CODE has no valid FFS firmware volume: " + file.getName());
     }
 
     private static void verifyBankSize(File file, String label) throws IOException {
