@@ -151,6 +151,8 @@ public class VncView extends View {
             s.out = out;
             request(s, false);
             log.accept("Integrated display connected: " + w + " x " + h);
+            byte[] bytes = new byte[4096 * 4];
+            int[] pixels = new int[4096];
             while (!s.closed && process.isAlive()) {
                 int type = in.readUnsignedByte();
                 if (type == 0) {
@@ -172,10 +174,8 @@ public class VncView extends View {
                         if (enc != 0) throw new IOException("Unsupported RFB encoding: " + enc);
                         if (rw < 1 || rh < 1 || x + rw > s.w || y + rh > s.h)
                             throw new IOException("Invalid framebuffer rectangle");
-                        byte[] bytes = new byte[rw * 4];
-                        int[] pixels = new int[rw];
                         for (int line = 0; line < rh; line++) {
-                            in.readFully(bytes);
+                            in.readFully(bytes, 0, rw * 4);
                             for (int col = 0; col < rw; col++) {
                                 int k = col * 4;
                                 pixels[col] =
@@ -190,7 +190,7 @@ public class VncView extends View {
                             }
                         }
                     }
-                    postInvalidate();
+                    if (rects > 0) postInvalidateOnAnimation();
                     request(s, !resized);
                 } else if (type == 1) {
                     in.readUnsignedByte();
@@ -224,8 +224,10 @@ public class VncView extends View {
         s.h = h;
         synchronized (frameLock) {
             if (current == s) {
-                frame = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-                frame.eraseColor(Color.BLACK);
+                if (frame == null || frame.getWidth() != w || frame.getHeight() != h) {
+                    frame = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                    frame.eraseColor(Color.BLACK);
+                }
             }
         }
         postInvalidate();
@@ -282,6 +284,12 @@ public class VncView extends View {
         if (session == null || session.closed) return false;
         int symbol;
         switch (event.getKeyCode()) {
+            case KeyEvent.KEYCODE_SHIFT_LEFT: symbol = 0xffe1; break;
+            case KeyEvent.KEYCODE_SHIFT_RIGHT: symbol = 0xffe2; break;
+            case KeyEvent.KEYCODE_CTRL_LEFT: symbol = 0xffe3; break;
+            case KeyEvent.KEYCODE_CTRL_RIGHT: symbol = 0xffe4; break;
+            case KeyEvent.KEYCODE_ALT_LEFT: symbol = 0xffe9; break;
+            case KeyEvent.KEYCODE_ALT_RIGHT: symbol = 0xffea; break;
             case KeyEvent.KEYCODE_ESCAPE:
                 symbol = 0xff1b;
                 break;
@@ -307,6 +315,10 @@ public class VncView extends View {
                 symbol = 0xff54;
                 break;
             default:
+                if (event.getKeyCode() >= KeyEvent.KEYCODE_F1 && event.getKeyCode() <= KeyEvent.KEYCODE_F12) {
+                    symbol = 0xffbe + event.getKeyCode() - KeyEvent.KEYCODE_F1;
+                    break;
+                }
                 int character = event.getUnicodeChar();
                 if (character <= 0) return false;
                 symbol = character <= 255 ? character : 0x01000000 | character;
