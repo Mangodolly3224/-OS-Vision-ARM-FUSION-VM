@@ -217,7 +217,7 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
                             if (clipboard != null) {
                                 clipboard.setPrimaryClip(
                                         ClipData.newPlainText(
-                                                "Fusion 7.0 VM log", diagnostics.toString()));
+                                                "OS Vision Computer 1.0 VM log", diagnostics.toString()));
                                 Toast.makeText(this, "Log copied", Toast.LENGTH_SHORT).show();
                             }
                         }));
@@ -240,8 +240,10 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
 
     private View fusionToolbar() {
         LinearLayout actions = row();
-        actions.addView(actionButton("Library", TILE, this::chooseMachine));
+        actions.addView(actionButton("System ▾", TILE, this::chooseMachine));
         actions.addView(actionButton("▶ Start", 0xff1d4f6b, this::bootMenu));
+        actions.addView(actionButton("Pause", TILE, () -> { if (service != null) service.command("stop"); }));
+        actions.addView(actionButton("Resume", TILE, () -> { if (service != null) service.command("cont"); }));
         actions.addView(actionButton("Power", TILE, this::powerMenu));
         actions.addView(actionButton("Virtual Machine ▾", TILE, this::virtualMachineMenu));
         actions.addView(actionButton("Terminal", TILE, this::terminalDialog));

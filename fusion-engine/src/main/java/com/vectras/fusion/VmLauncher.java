@@ -301,7 +301,7 @@ public final class VmLauncher {
                                                             ? "max,pauth-impdef=on"
                                                             : "cortex-a72",
                                     "-accel",
-                                    FusionPolicy.armAcceleration(effectiveMemory, singleThreadTcg),
+                                    (singleThreadTcg || cores <= 2 ? FusionPolicy.armAcceleration(effectiveMemory, singleThreadTcg) : "tcg,thread=multi,tb-size=" + (effectiveMemory >= 3072 ? 128 : 64)),
                                     "-smp",
                                     Integer.toString(boot == Boot.RECOVERY_ISO ? 1 : cores),
                                     "-m",

@@ -1,4 +1,4 @@
-name: OS Vision Fusion 7.0
+name: OS Vision Computer 1.0
 
 on:
   push:
@@ -57,14 +57,14 @@ jobs:
         run: ./gradlew :fusion-config:test :app:assembleDebug
       - name: Verify APK
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk OS-Vision-Fusion-7.0-arm64.apk
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose OS-Vision-Fusion-7.0-arm64.apk
-          python3 scripts/verify-apk.py OS-Vision-Fusion-7.0-arm64.apk
-          sha256sum OS-Vision-Fusion-7.0-arm64.apk > OS-Vision-Fusion-7.0-arm64.apk.sha256
+          cp app/build/outputs/apk/debug/app-debug.apk OS-Vision-Computer-1.0-arm64.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose OS-Vision-Computer-1.0-arm64.apk
+          python3 scripts/verify-apk.py OS-Vision-Computer-1.0-arm64.apk
+          sha256sum OS-Vision-Computer-1.0-arm64.apk > OS-Vision-Computer-1.0-arm64.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: OS-Vision-Fusion-7.0-arm64
+          name: OS-Vision-Computer-1.0-arm64
           path: |
-            OS-Vision-Fusion-7.0-arm64.apk
-            OS-Vision-Fusion-7.0-arm64.apk.sha256
+            OS-Vision-Computer-1.0-arm64.apk
+            OS-Vision-Computer-1.0-arm64.apk.sha256
           if-no-files-found: error
