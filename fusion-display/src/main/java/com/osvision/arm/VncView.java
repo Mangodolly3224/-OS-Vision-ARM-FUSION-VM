@@ -51,6 +51,10 @@ public class VncView extends View {
     }
 
     public void connect(File path, Process p) {
+        if (path == null || p == null || !p.isAlive()) {
+            disconnect();
+            return;
+        }
         disconnect();
         Session s = new Session();
         current = s;
@@ -84,10 +88,17 @@ public class VncView extends View {
                             new LocalSocketAddress(
                                     path.getAbsolutePath(),
                                     LocalSocketAddress.Namespace.FILESYSTEM));
+                    if (s.closed) {
+                        candidate.close();
+                        return;
+                    }
                     connected = candidate;
                     break;
                 } catch (IOException e) {
-                    candidate.close();
+                    try {
+                        candidate.close();
+                    } catch (IOException ignored) {
+                    }
                     Thread.sleep(250);
                 }
             }
@@ -126,13 +137,11 @@ public class VncView extends View {
             byte[] name = new byte[n];
             in.readFully(name);
             resize(s, w, h);
-            // 32 bits/pixel, 24-bit depth, little-endian true colour: B G R pad.
             out.write(
                     new byte[] {
                         0, 0, 0, 0, 32, 24, 0, 1, 0, (byte) 255, 0, (byte) 255, 0, (byte) 255, 16,
                         8, 0, 0, 0, 0
                     });
-            // Request Raw (0) and DesktopSize (-223), no optional compressed encodings.
             out.writeByte(2);
             out.writeByte(0);
             out.writeShort(2);
@@ -202,7 +211,7 @@ public class VncView extends View {
                 } else throw new IOException("Unknown RFB message: " + type);
             }
         } catch (Exception e) {
-            if (!s.closed) log.accept("Display: " + e.getMessage());
+            if (!s.closed && current == s) log.accept("Display: " + e.getMessage());
         } finally {
             s.close();
         }
