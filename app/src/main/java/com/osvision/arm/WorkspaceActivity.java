@@ -1,19 +1,31 @@
 package com.osvision.arm;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.ComponentName;
 import android.content.Intent;
+import android.content.ServiceConnection;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.IBinder;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
@@ -21,59 +33,119 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.vectras.fusion.FusionPolicy;
 import com.vectras.fusion.VmLauncher;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.UUID;
 
-public final class WorkspaceActivity extends Activity implements VmLauncher.Listener {
-    private static final int BG = 0xff0e1824;
-    private static final int PANEL = 0xff182737;
-    private static final int ACCENT = 0xff69deb9;
-    private static final int TEXT = 0xffeff6fc;
-    private static final int MUTED = 0xffa7bed1;
+public final class WorkspaceActivity extends Activity implements VmForegroundService.UiCallback {
+    private static final int BG = 0xff111419;
+    private static final int CHROME = 0xff1a1f27;
+    private static final int PANEL = 0xff222833;
+    private static final int TILE = 0xff2a3240;
+    private static final int ACCENT = 0xff4cc9f0;
+    private static final int OK_GREEN = 0xff52d69a;
+    private static final int WARN_AMBER = 0xffe9a94a;
+    private static final int WARN_BG = 0xff3b2c16;
+    private static final int TEXT = 0xfff1f5f9;
+    private static final int MUTED = 0xff9aa8b8;
+
     private static final int PICK_ISO = 11;
+    private static final int PICK_FIRMWARE_CODE = 12;
+    private static final int PICK_FIRMWARE_VARS = 13;
+    private static final int REQ_NOTIF = 14;
+
     private final StringBuilder diagnostics = new StringBuilder();
     private SharedPreferences settings;
-    private VmLauncher launcher;
+    private VmForegroundService service;
+    private boolean bound;
+
     private VncView console;
     private LinearLayout library;
+    private LinearLayout stallBanner;
+    private TextView stallSummary;
     private TextView title;
-    private TextView state;
+    private TextView statePill;
     private TextView hardware;
+    private TextView telemetryBar;
     private TextView logs;
     private ScrollView logPanel;
     private String selected;
+    private Uri pendingCustomCodeUri;
     private boolean disposed;
+
+    private final ServiceConnection connection =
+            new ServiceConnection() {
+                @Override
+                public void onServiceConnected(ComponentName name, IBinder binder) {
+                    service = ((VmForegroundService.LocalBinder) binder).service();
+                    bound = true;
+                    service.attachUi(WorkspaceActivity.this);
+                    refreshMachine();
+                }
+
+                @Override
+                public void onServiceDisconnected(ComponentName name) {
+                    bound = false;
+                    service = null;
+                }
+            };
 
     @Override
     public void onCreate(Bundle saved) {
         super.onCreate(saved);
         settings = getSharedPreferences("machines", MODE_PRIVATE);
         selected = settings.getString("active", "default");
-        launcher = new VmLauncher(this, this);
-        console = new VncView(this, this::log);
+        console = new VncView(this, this::appendLogLine);
         buildWorkspace();
+        requestNotificationPermissionIfNeeded();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        Intent intent = new Intent(this, VmForegroundService.class);
+        bindService(intent, connection, BIND_AUTO_CREATE);
+    }
+
+    @Override
+    protected void onStop() {
+        if (bound && service != null) {
+            service.detachUi(this);
+            unbindService(connection);
+            bound = false;
+        }
+        super.onStop();
+    }
+
+    private void requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
+        }
     }
 
     private void buildWorkspace() {
         LinearLayout root = column();
         root.setBackgroundColor(BG);
-        root.setPadding(dp(12), dp(6), dp(12), dp(8));
+        root.setPadding(dp(10), dp(6), dp(10), dp(6));
         root.setOnApplyWindowInsetsListener(
                 (view, insets) -> {
-                    if (android.os.Build.VERSION.SDK_INT >= 30) {
+                    if (Build.VERSION.SDK_INT >= 30) {
                         android.graphics.Insets safe =
                                 insets.getInsets(
                                         WindowInsets.Type.systemBars()
                                                 | WindowInsets.Type.displayCutout());
                         view.setPadding(
-                                safe.left + dp(12),
+                                safe.left + dp(10),
                                 safe.top + dp(6),
-                                safe.right + dp(12),
-                                safe.bottom + dp(8));
+                                safe.right + dp(10),
+                                safe.bottom + dp(6));
                         return WindowInsets.CONSUMED;
                     }
                     return insets;
@@ -81,82 +153,102 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
 
-        LinearLayout brand = row();
-        root.addView(brand);
-        TextView name = label("OS Vision Fusion", 22, TEXT);
-        name.setTypeface(Typeface.DEFAULT_BOLD);
-        brand.addView(name, new LinearLayout.LayoutParams(0, dp(48), 1));
-        brand.addView(label("ARM64", 12, ACCENT));
-        root.addView(toolbar());
+        LinearLayout topChrome = column();
+        topChrome.setBackground(back(CHROME, 10));
+        topChrome.setPadding(dp(10), dp(6), dp(10), dp(6));
+        LinearLayout.LayoutParams topParams = new LinearLayout.LayoutParams(-1, -2);
+        topParams.bottomMargin = dp(8);
+        root.addView(topChrome, topParams);
+
+        LinearLayout titleRow = row();
+        topChrome.addView(titleRow);
+        title = label("", 18, TEXT);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        titleRow.addView(title, new LinearLayout.LayoutParams(0, dp(34), 1));
+
+        statePill = label("Powered off", 12, OK_GREEN);
+        statePill.setBackground(back(PANEL, 12));
+        statePill.setPadding(dp(10), dp(4), dp(10), dp(4));
+        titleRow.addView(statePill);
+
+        hardware = label("", 12, MUTED);
+        topChrome.addView(hardware, new LinearLayout.LayoutParams(-1, dp(22)));
+        topChrome.addView(fusionToolbar());
 
         LinearLayout body = row();
         body.setGravity(Gravity.TOP);
         root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
+
         library = column();
-        library.setBackground(back(PANEL, 12));
+        library.setBackground(back(CHROME, 10));
         library.setPadding(dp(8), dp(8), dp(8), dp(8));
-        LinearLayout.LayoutParams sidebar = new LinearLayout.LayoutParams(dp(190), -1);
-        sidebar.rightMargin = dp(10);
+        LinearLayout.LayoutParams sidebar = new LinearLayout.LayoutParams(dp(200), -1);
+        sidebar.rightMargin = dp(8);
         body.addView(library, sidebar);
         ScrollView machineList = new ScrollView(this);
         library.addView(machineList, new LinearLayout.LayoutParams(-1, 0, 1));
         machineList.addView(column());
-        library.addView(button("Create VM", this::createMachine));
+        library.addView(actionButton("+ New VM", PANEL, this::createMachine));
 
         LinearLayout workstation = column();
-        workstation.setBackground(back(PANEL, 12));
-        workstation.setPadding(dp(10), dp(6), dp(10), dp(8));
+        workstation.setBackground(back(CHROME, 10));
+        workstation.setPadding(dp(8), dp(8), dp(8), dp(8));
         body.addView(workstation, new LinearLayout.LayoutParams(0, -1, 1));
-        LinearLayout header = row();
-        workstation.addView(header);
-        title = label("", 19, TEXT);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        header.addView(title, new LinearLayout.LayoutParams(0, dp(40), 1));
-        state = label("Powered off", 13, ACCENT);
-        header.addView(state);
-        hardware = label("", 13, MUTED);
-        workstation.addView(hardware, new LinearLayout.LayoutParams(-1, dp(30)));
+
+        stallBanner = buildStallBanner();
+        stallBanner.setVisibility(View.GONE);
+        workstation.addView(stallBanner);
+
         workstation.addView(console, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        telemetryBar = label("RAM & disk telemetry ready", 11, MUTED);
+        telemetryBar.setPadding(dp(4), dp(4), dp(4), dp(2));
+        workstation.addView(telemetryBar);
         workstation.addView(inputBar());
 
-        LinearLayout logTools = row();
-        logTools.addView(label("Live VM log", 13, ACCENT));
-        logTools.addView(button("Copy", () -> {
-            android.content.ClipboardManager clipboard = getSystemService(android.content.ClipboardManager.class);
-            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Fusion VM log", diagnostics.toString()));
-            Toast.makeText(this, "Log copied", Toast.LENGTH_SHORT).show();
-        }));
-        workstation.addView(logTools);
+        LinearLayout logHeader = row();
+        logHeader.addView(label("Diagnostics & QMP Log", 12, ACCENT), new LinearLayout.LayoutParams(0, -2, 1));
+        logHeader.addView(
+                actionButton(
+                        "Copy",
+                        TILE,
+                        () -> {
+                            ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+                            if (clipboard != null) {
+                                clipboard.setPrimaryClip(
+                                        ClipData.newPlainText(
+                                                "Fusion 7.0 VM log", diagnostics.toString()));
+                                Toast.makeText(this, "Log copied", Toast.LENGTH_SHORT).show();
+                            }
+                        }));
+        workstation.addView(logHeader);
+
         logPanel = new ScrollView(this);
-        logs = label("", 12, MUTED);
+        logPanel.setBackground(back(BG, 8));
+        logPanel.setPadding(dp(8), dp(6), dp(8), dp(6));
+        logs = label("", 11, MUTED);
         logs.setTypeface(Typeface.MONOSPACE);
         logs.setTextIsSelectable(true);
         logPanel.addView(logs);
-        workstation.addView(logPanel, new LinearLayout.LayoutParams(-1, dp(110)));
+        workstation.addView(logPanel, new LinearLayout.LayoutParams(-1, dp(104)));
         logPanel.setVisibility(View.VISIBLE);
+
         refreshMachine();
         updateLibraryVisibility();
         setContentView(root);
     }
 
-    private View toolbar() {
+    private View fusionToolbar() {
         LinearLayout actions = row();
-        actions.addView(button("Library", this::chooseMachine));
-        actions.addView(button("Start", this::bootMenu));
-        actions.addView(button("Logs", () -> logPanel.setVisibility(logPanel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE)));
-        actions.addView(button("Power", this::powerMenu));
-        actions.addView(button("Disk I/O", () -> launcher.command("query-blockstats")));
-        actions.addView(button("CPU registers", () -> launcher.command("cpu-diagnostics")));
-        actions.addView(button("VM status", () -> launcher.command("query-status")));
-        actions.addView(button("Hardware", this::hardwareDialog));
-        actions.addView(button("Install media", this::pickInstaller));
-        actions.addView(button("Reset UEFI", () -> {
-            if (!available()) return;
-            new AlertDialog.Builder(this).setTitle("Reset UEFI settings").setMessage("Back up firmware variables and start with clean settings. Your disk and ISO are preserved.").setNegativeButton("Cancel", null).setPositiveButton("Reset", (d, i) -> launcher.resetFirmware(selected)).show();
-        }));
+        actions.addView(actionButton("Library", TILE, this::chooseMachine));
+        actions.addView(actionButton("▶ Start", 0xff1d4f6b, this::bootMenu));
+        actions.addView(actionButton("Power", TILE, this::powerMenu));
+        actions.addView(actionButton("Virtual Machine ▾", TILE, this::virtualMachineMenu));
+        actions.addView(actionButton("⚙ Settings", TILE, this::fusionSettingsGrid));
         actions.addView(
-                button(
-                        "Diagnostics",
+                actionButton(
+                        "Logs",
+                        TILE,
                         () ->
                                 logPanel.setVisibility(
                                         logPanel.getVisibility() == View.VISIBLE
@@ -165,30 +257,222 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
         return horizontal(actions);
     }
 
+    private LinearLayout buildStallBanner() {
+        LinearLayout banner = column();
+        banner.setBackground(back(WARN_BG, 8));
+        banner.setPadding(dp(10), dp(8), dp(10), dp(8));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(6);
+        banner.setLayoutParams(lp);
+
+        TextView heading = label("⚠ Guest Idle / Unresponsive (Confirmation Required)", 13, WARN_AMBER);
+        heading.setTypeface(Typeface.DEFAULT_BOLD);
+        banner.addView(heading);
+
+        stallSummary = label("", 12, TEXT);
+        banner.addView(stallSummary);
+
+        LinearLayout buttons = row();
+        buttons.addView(
+                actionButton(
+                        "Keep Waiting",
+                        TILE,
+                        () -> {
+                            if (service != null) service.snoozeStallAlert();
+                        }));
+        buttons.addView(
+                actionButton(
+                        "Soft Reset",
+                        0xff6b441d,
+                        () ->
+                                new AlertDialog.Builder(this)
+                                        .setTitle("Confirm Soft Reset")
+                                        .setMessage(
+                                                "Send QMP system_reset to the guest? Your virtual disk and ISO stay intact, though unsaved installer progress will restart.")
+                                        .setNegativeButton("Keep Waiting", null)
+                                        .setPositiveButton(
+                                                "Soft Reset",
+                                                (d, i) -> {
+                                                    if (service != null)
+                                                        service.command("system_reset");
+                                                })
+                                        .show()));
+        buttons.addView(
+                actionButton(
+                        "Recovery Preset",
+                        0xff6b2222,
+                        () ->
+                                new AlertDialog.Builder(this)
+                                        .setTitle("Switch to Experimental A72 Recovery?")
+                                        .setMessage(
+                                                "Power off the current session and keep your existing virtual disk and ISO intact. You can then start 'Experimental — Cortex A72 / GICv2 / single TCG'.")
+                                        .setNegativeButton("Cancel", null)
+                                        .setPositiveButton(
+                                                "Stop VM",
+                                                (d, i) -> {
+                                                    if (service != null) service.stopVm();
+                                                })
+                                        .show()));
+        banner.addView(horizontal(buttons));
+        return banner;
+    }
+
     private View inputBar() {
         LinearLayout tools = row();
-        tools.addView(button("Esc", () -> console.tapKey(0xff1b)));
-        tools.addView(button("Enter", () -> console.tapKey(0xff0d)));
-        tools.addView(button("↑", () -> console.tapKey(0xff52)));
-        tools.addView(button("↓", () -> console.tapKey(0xff54)));
+        tools.addView(actionButton("Esc", TILE, () -> console.tapKey(0xff1b)));
+        tools.addView(actionButton("Enter", TILE, () -> console.tapKey(0xff0d)));
+        tools.addView(actionButton("↑", TILE, () -> console.tapKey(0xff52)));
+        tools.addView(actionButton("↓", TILE, () -> console.tapKey(0xff54)));
         tools.addView(
-                button("Ctrl Alt Del", () -> console.combo(new int[] {0xffe3, 0xffe9, 0xffff})));
-        tools.addView(button("Type", this::typeDialog));
+                actionButton(
+                        "Ctrl+Alt+Del",
+                        TILE,
+                        () -> console.combo(new int[] {0xffe3, 0xffe9, 0xffff})));
+        tools.addView(actionButton("Type…", TILE, this::typeDialog));
         return horizontal(tools);
     }
 
-    private HorizontalScrollView horizontal(View content) {
-        HorizontalScrollView scroll = new HorizontalScrollView(this);
-        scroll.setHorizontalScrollBarEnabled(false);
-        scroll.addView(content);
-        return scroll;
+    private void virtualMachineMenu() {
+        String[] items = {
+            "Send Ctrl+Alt+Del",
+            "Inspect All vCPU Registers (QMP)",
+            "Inspect Disk I/O Stats (QMP)",
+            "Query VM Execution Status",
+            "Power On to UEFI Firmware (Verify Pair)",
+            "Import Install Media (ISO)…",
+            "Reset UEFI Variables (Safe Backup)"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Virtual Machine")
+                .setItems(
+                        items,
+                        (d, i) -> {
+                            switch (i) {
+                                case 0:
+                                    console.combo(new int[] {0xffe3, 0xffe9, 0xffff});
+                                    break;
+                                case 1:
+                                    if (service != null) service.command("cpu-diagnostics");
+                                    break;
+                                case 2:
+                                    if (service != null) service.command("query-blockstats");
+                                    break;
+                                case 3:
+                                    if (service != null) service.command("query-status");
+                                    break;
+                                case 4:
+                                    if (available()) startWithBoot(VmLauncher.Boot.FIRMWARE);
+                                    break;
+                                case 5:
+                                    pickInstaller();
+                                    break;
+                                case 6:
+                                    confirmResetUefi();
+                                    break;
+                            }
+                        })
+                .show();
+    }
+
+    private void fusionSettingsGrid() {
+        LinearLayout sheet = column();
+        sheet.setBackgroundColor(CHROME);
+        sheet.setPadding(dp(12), dp(12), dp(12), dp(12));
+
+        String hostMem = service != null ? service.hostMemorySnapshot() : "";
+        if (!hostMem.isEmpty()) {
+            TextView hostInfo = label(hostMem, 11, ACCENT);
+            hostInfo.setPadding(dp(4), 0, dp(4), dp(10));
+            sheet.addView(hostInfo);
+        }
+
+        AlertDialog[] holder = new AlertDialog[1];
+        boolean expRam = memory() < FusionPolicy.WINDOWS_RECOMMENDED_MIN_MIB;
+
+        LinearLayout row1 = row();
+        row1.addView(
+                settingsTile(
+                        "⚙ Processors & Memory",
+                        cores()
+                                + " vCPU · "
+                                + memory()
+                                + " MiB"
+                                + (expRam ? " [Experimental]" : "")
+                                + (adaptiveRam() ? " · Adaptive" : " · Manual"),
+                        () -> {
+                            holder[0].dismiss();
+                            hardwareDialog();
+                        }),
+                tileParams());
+        row1.addView(
+                settingsTile(
+                        "🖥 Startup & Firmware",
+                        firmwareProfile().label,
+                        () -> {
+                            holder[0].dismiss();
+                            firmwareDialog();
+                        }),
+                tileParams());
+        sheet.addView(row1);
+
+        LinearLayout row2 = row();
+        boolean hasDisk = service != null && service.hasSystemDisk(selected);
+        boolean hasIso = service != null && service.hasInstallerIso(selected);
+        row2.addView(
+                settingsTile(
+                        "💿 Storage & CD/DVD",
+                        (hasDisk ? "Disk OK" : "No disk") + " · " + (hasIso ? "ISO attached" : "No ISO"),
+                        () -> {
+                            holder[0].dismiss();
+                            storageDialog();
+                        }),
+                tileParams());
+        row2.addView(
+                settingsTile(
+                        "🛡 Stall Guard",
+                        stallTimeoutSeconds() > 0
+                                ? ("Confirm after " + stallTimeoutSeconds() + "s")
+                                : "Disabled",
+                        () -> {
+                            holder[0].dismiss();
+                            stallGuardDialog();
+                        }),
+                tileParams());
+        sheet.addView(row2);
+
+        holder[0] =
+                new AlertDialog.Builder(this)
+                        .setTitle("Settings — " + name(selected))
+                        .setView(sheet)
+                        .setPositiveButton("Done", null)
+                        .show();
+    }
+
+    private View settingsTile(String heading, String sub, Runnable click) {
+        LinearLayout card = column();
+        card.setBackground(back(TILE, 10));
+        card.setPadding(dp(12), dp(12), dp(12), dp(12));
+        TextView h = label(heading, 13, TEXT);
+        h.setTypeface(Typeface.DEFAULT_BOLD);
+        card.addView(h);
+        TextView s = label(sub, 11, MUTED);
+        s.setPadding(0, dp(4), 0, 0);
+        card.addView(s);
+        card.setOnClickListener(v -> click.run());
+        return card;
+    }
+
+    private LinearLayout.LayoutParams tileParams() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+        lp.setMargins(dp(4), dp(4), dp(4), dp(4));
+        return lp;
     }
 
     private void bootMenu() {
         if (!available()) return;
         String[] choices = {
-            "System disk",
-            "ARM64 installer",
+            "System disk (Default: max CPU + RAMFB)",
+            "ARM64 installer (Default: max CPU + RAMFB)",
             "UEFI firmware",
             "Framebuffer probe",
             "UEFI media probe",
@@ -196,45 +480,49 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
             "Installer — SCSI optical drive",
             "Installer — Neoverse N1 CPU",
             "Recovery — ISO only, single CPU",
-            "Installer — Cortex A72 / GICv2 / single TCG",
-            "Installer — VirtIO GPU"
+            "Experimental — Cortex A72 / GICv2 / single TCG",
+            "Experimental — VirtIO GPU"
         };
         new AlertDialog.Builder(this)
-                .setTitle("Start virtual machine")
-                .setItems(
-                        choices,
-                        (d, i) -> {
-                            VmLauncher.Boot boot = VmLauncher.Boot.values()[i];
-                            diagnostics.setLength(0);
-                            logs.setText("");
-                            logPanel.setVisibility(View.VISIBLE);
-                            boolean diagnostic =
-                                    boot == VmLauncher.Boot.PROBE
-                                            || boot == VmLauncher.Boot.UEFI_MEDIA_PROBE;
-                            launcher.start(
-                                    selected,
-                                    boot,
-                                    diagnostic ? 512 : memory(),
-                                    diagnostic ? 1 : cores());
-                        })
+                .setTitle("Start Virtual Machine")
+                .setItems(choices, (d, i) -> startWithBoot(VmLauncher.Boot.values()[i]))
                 .show();
     }
 
+    private void startWithBoot(VmLauncher.Boot boot) {
+        if (service == null || !available()) return;
+        diagnostics.setLength(0);
+        logs.setText("");
+        logPanel.setVisibility(View.VISIBLE);
+        boolean diagnostic =
+                boot == VmLauncher.Boot.PROBE || boot == VmLauncher.Boot.UEFI_MEDIA_PROBE;
+        service.startVm(
+                selected,
+                name(selected),
+                boot,
+                diagnostic ? 512 : memory(),
+                diagnostic ? 1 : cores(),
+                !diagnostic && adaptiveRam(),
+                firmwareProfile(),
+                stallTimeoutSeconds());
+    }
+
     private void powerMenu() {
-        String[] names = {"Pause", "Resume", "Restart", "Request shutdown", "Power off"};
+        String[] names = {"Pause", "Resume", "Restart (Soft Reset)", "Request Shutdown", "Power Off"};
         String[] commands = {"stop", "cont", "system_reset", "system_powerdown"};
         new AlertDialog.Builder(this)
-                .setTitle("Virtual machine power")
+                .setTitle("Virtual Machine Power")
                 .setItems(
                         names,
                         (d, i) -> {
-                            if (i < commands.length) launcher.command(commands[i]);
+                            if (service == null) return;
+                            if (i < commands.length) service.command(commands[i]);
                             else
                                 new AlertDialog.Builder(this)
                                         .setMessage("Cut power to the virtual machine?")
                                         .setNegativeButton("Cancel", null)
                                         .setPositiveButton(
-                                                "Power off", (dialog, id) -> launcher.stop())
+                                                "Power off", (dialog, id) -> service.stopVm())
                                         .show();
                         })
                 .show();
@@ -243,24 +531,38 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
     private void hardwareDialog() {
         if (!available()) return;
         LinearLayout fields = column();
-        fields.setPadding(dp(20), 0, dp(20), 0);
-        EditText ram = number(fields, "Memory in MiB", memory());
-        EditText vcpu = number(fields, "Virtual processors", cores());
+        fields.setPadding(dp(20), dp(8), dp(20), 0);
+        if (service != null) {
+            fields.addView(label(service.hostMemorySnapshot(), 12, ACCENT));
+        }
+        fields.addView(
+                label(
+                        "Windows 11 ARM64 requires 4096 MiB. Values below 4096 MiB are experimental.",
+                        11,
+                        WARN_AMBER));
+        EditText ram = number(fields, "Target Memory (MiB, 512–6144)", memory());
+        EditText vcpu = number(fields, "Virtual Processors (1–8)", cores());
+        CheckBox adaptive = new CheckBox(this);
+        adaptive.setText("Adaptive RAM (block launch if safe headroom is below 512 MiB)");
+        adaptive.setChecked(adaptiveRam());
+        fields.addView(adaptive);
+
         new AlertDialog.Builder(this)
-                .setTitle("Virtual hardware")
+                .setTitle("Processors & Memory")
                 .setView(fields)
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton(
                         "Save",
                         (d, i) -> {
                             try {
-                                int mib = Integer.parseInt(ram.getText().toString());
-                                int cpu = Integer.parseInt(vcpu.getText().toString());
+                                int mib = Integer.parseInt(ram.getText().toString().trim());
+                                int cpu = Integer.parseInt(vcpu.getText().toString().trim());
                                 if (mib < 512 || mib > 6144 || cpu < 1 || cpu > 8)
                                     throw new NumberFormatException();
                                 settings.edit()
                                         .putInt(selected + ".ram", mib)
                                         .putInt(selected + ".cpu", cpu)
+                                        .putBoolean(selected + ".adaptiveRam", adaptive.isChecked())
                                         .apply();
                                 refreshMachine();
                             } catch (NumberFormatException error) {
@@ -274,13 +576,95 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
                 .show();
     }
 
-    private EditText number(LinearLayout group, String caption, int value) {
-        group.addView(label(caption, 14, TEXT));
-        EditText field = new EditText(this);
-        field.setInputType(InputType.TYPE_CLASS_NUMBER);
-        field.setText(Integer.toString(value));
-        group.addView(field);
-        return field;
+    private void firmwareDialog() {
+        if (!available()) return;
+        boolean altBundled = service != null && service.hasAlternativeFirmwareAsset(selected);
+        boolean customReady = service != null && service.hasCustomFirmwarePair(selected);
+        String[] choices = {
+            "Primary EDK2 (bundled, preserves vars-600.fd)",
+            "Alternative EDK2 (" + (altBundled ? "bundled pair" : "requires code-alt + vars-alt") + ")",
+            "Custom UEFI Pair (" + (customReady ? "validated & ready" : "import CODE + VARS") + ")",
+            "Import matched 64 MiB UEFI CODE + VARS pair…",
+            "Reset UEFI variables for active profile (backs up safely)"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Startup & Firmware")
+                .setItems(
+                        choices,
+                        (d, i) -> {
+                            if (i == 0) setFirmwareProfile(VmLauncher.FirmwareProfile.PRIMARY);
+                            else if (i == 1)
+                                setFirmwareProfile(VmLauncher.FirmwareProfile.ALTERNATIVE);
+                            else if (i == 2) setFirmwareProfile(VmLauncher.FirmwareProfile.CUSTOM);
+                            else if (i == 3) startCustomFirmwarePairImport();
+                            else if (i == 4) confirmResetUefi();
+                        })
+                .show();
+    }
+
+    private void startCustomFirmwarePairImport() {
+        if (!available()) return;
+        pendingCustomCodeUri = null;
+        new AlertDialog.Builder(this)
+                .setTitle("Import Matched UEFI CODE + VARS Pair")
+                .setMessage(
+                        "Select two matching 64 MiB raw EDK2/AAVMF files:\n1. First pick the UEFI CODE image (unit 0).\n2. Next pick the matching UEFI VARS template (unit 1).\n\nBoth files are checked for 64 MiB pflash size and EDK2 Firmware Volume compatibility before saving.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton(
+                        "Step 1: Select CODE…",
+                        (d, i) -> {
+                            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*");
+                            pick.addCategory(Intent.CATEGORY_OPENABLE);
+                            startActivityForResult(pick, PICK_FIRMWARE_CODE);
+                        })
+                .show();
+    }
+
+    private void storageDialog() {
+        boolean hasDisk = service != null && service.hasSystemDisk(selected);
+        boolean hasIso = service != null && service.hasInstallerIso(selected);
+        String summary =
+                "Virtual Disk (system.qcow2): "
+                        + (hasDisk ? "Present (preserved)" : "Created on first installer boot")
+                        + "\nInstall Media (installer.iso): "
+                        + (hasIso ? "Attached read-only" : "None imported");
+        new AlertDialog.Builder(this)
+                .setTitle("Storage & CD/DVD")
+                .setMessage(summary)
+                .setNegativeButton("Close", null)
+                .setPositiveButton("Import ISO…", (d, i) -> pickInstaller())
+                .show();
+    }
+
+    private void stallGuardDialog() {
+        String[] labels = {
+            "Confirm after 90 seconds (all vCPUs + Disk I/O flat)",
+            "Confirm after 120 seconds (Recommended)",
+            "Confirm after 240 seconds (Slow Windows setup)",
+            "Disable stall alerts"
+        };
+        int[] values = {90, 120, 240, 0};
+        new AlertDialog.Builder(this)
+                .setTitle("Stall Guard (Never Auto-Resets)")
+                .setItems(
+                        labels,
+                        (d, i) -> {
+                            settings.edit().putInt(selected + ".stallSec", values[i]).apply();
+                            refreshMachine();
+                        })
+                .show();
+    }
+
+    private void confirmResetUefi() {
+        if (!available() || service == null) return;
+        VmLauncher.FirmwareProfile active = firmwareProfile();
+        new AlertDialog.Builder(this)
+                .setTitle("Reset UEFI Settings (" + active.label + ")")
+                .setMessage(
+                        "Back up this profile's firmware variables and start with clean UEFI settings. Your virtual disk and ISO remain untouched.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Reset", (d, i) -> service.resetFirmware(selected, active))
+                .show();
     }
 
     private void pickInstaller() {
@@ -293,8 +677,26 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == PICK_ISO && result == RESULT_OK && data != null && data.getData() != null) {
-            launcher.importIso(selected, data.getData());
+        if (result != RESULT_OK || data == null || data.getData() == null || service == null) {
+            if (request == PICK_FIRMWARE_VARS) pendingCustomCodeUri = null;
+            return;
+        }
+        if (request == PICK_ISO) {
+            service.importIso(selected, name(selected), data.getData());
+        } else if (request == PICK_FIRMWARE_CODE) {
+            pendingCustomCodeUri = data.getData();
+            Toast.makeText(this, "Step 2: Select matching 64 MiB VARS file", Toast.LENGTH_LONG)
+                    .show();
+            Intent pickVars = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*");
+            pickVars.addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(pickVars, PICK_FIRMWARE_VARS);
+        } else if (request == PICK_FIRMWARE_VARS) {
+            Uri codeUri = pendingCustomCodeUri;
+            pendingCustomCodeUri = null;
+            if (codeUri != null) {
+                setFirmwareProfile(VmLauncher.FirmwareProfile.CUSTOM);
+                service.importCustomFirmwarePair(selected, name(selected), codeUri, data.getData());
+            }
         }
     }
 
@@ -331,9 +733,9 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
         ArrayList<String> machines = machines();
         String[] names = machines.stream().map(this::name).toArray(String[]::new);
         new AlertDialog.Builder(this)
-                .setTitle("Virtual machine library")
+                .setTitle("Virtual Machine Library")
                 .setItems(names, (d, i) -> select(machines.get(i)))
-                .setPositiveButton("Create VM", (d, i) -> createMachine())
+                .setPositiveButton("+ New VM", (d, i) -> createMachine())
                 .show();
     }
 
@@ -343,7 +745,7 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
         entry.setSingleLine();
         entry.setHint("Virtual machine name");
         new AlertDialog.Builder(this)
-                .setTitle("Create ARM64 virtual machine")
+                .setTitle("Create ARM64 Virtual Machine")
                 .setView(entry)
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton(
@@ -378,13 +780,27 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
 
     private void refreshMachine() {
         title.setText(name(selected));
-        hardware.setText(cores() + " vCPU   ·   " + memory() + " MiB   ·   64 GiB thin disk");
+        boolean expRam = memory() < FusionPolicy.WINDOWS_RECOMMENDED_MIN_MIB;
+        hardware.setText(
+                cores()
+                        + " vCPU · "
+                        + memory()
+                        + " MiB"
+                        + (expRam ? " [Experimental RAM]" : "")
+                        + (adaptiveRam() ? " · Adaptive" : "")
+                        + " · "
+                        + firmwareProfile().label);
         LinearLayout rows = (LinearLayout) ((ScrollView) library.getChildAt(0)).getChildAt(0);
         rows.removeAllViews();
-        rows.addView(label("Virtual machines", 13, MUTED));
+        TextView hdr = label("VIRTUAL MACHINES", 11, MUTED);
+        hdr.setPadding(dp(4), dp(2), dp(4), dp(6));
+        rows.addView(hdr);
         for (String id : machines()) {
-            Button item = button(name(id), () -> select(id));
-            item.setTextColor(id.equals(selected) ? ACCENT : TEXT);
+            Button item = actionButton(name(id), id.equals(selected) ? 0xff1d4f6b : PANEL, () -> select(id));
+            item.setTextColor(id.equals(selected) ? TEXT : MUTED);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(42));
+            lp.setMargins(0, dp(2), 0, dp(2));
+            item.setLayoutParams(lp);
             rows.addView(item);
         }
     }
@@ -394,31 +810,77 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
     }
 
     private int memory() {
-        return settings.getInt(selected + ".ram", 2048);
+        return settings.getInt(selected + ".ram", 4096);
     }
 
     private int cores() {
         return settings.getInt(selected + ".cpu", 2);
     }
 
+    private boolean adaptiveRam() {
+        return settings.getBoolean(selected + ".adaptiveRam", true);
+    }
+
+    private int stallTimeoutSeconds() {
+        return settings.getInt(selected + ".stallSec", 120);
+    }
+
+    private VmLauncher.FirmwareProfile firmwareProfile() {
+        String raw = settings.getString(selected + ".fw", VmLauncher.FirmwareProfile.PRIMARY.name());
+        try {
+            return VmLauncher.FirmwareProfile.valueOf(raw);
+        } catch (IllegalArgumentException ignored) {
+            return VmLauncher.FirmwareProfile.PRIMARY;
+        }
+    }
+
+    private void setFirmwareProfile(VmLauncher.FirmwareProfile profile) {
+        settings.edit().putString(selected + ".fw", profile.name()).apply();
+        refreshMachine();
+    }
+
     private boolean available() {
-        if (!launcher.busy()) return true;
+        if (service == null || !service.busy()) return true;
         Toast.makeText(this, "Power off the current VM first.", Toast.LENGTH_SHORT).show();
         return false;
     }
 
     @Override
-    public void status(String text) {
-        runOnUiThread(
-                () -> {
-                    if (disposed) return;
-                    state.setText(text);
-                    if ("Powered off".equals(text)) console.disconnect();
-                });
+    public void onStateSnapshot(
+            String status,
+            String telemetry,
+            String existingLogs,
+            File socket,
+            Process process,
+            VmLauncher.StallReport stall) {
+        if (disposed) return;
+        onStatus(status);
+        if (telemetry != null && !telemetry.isEmpty()) telemetryBar.setText(telemetry);
+        diagnostics.setLength(0);
+        if (existingLogs != null) diagnostics.append(existingLogs);
+        logs.setText(diagnostics);
+        logPanel.post(() -> logPanel.fullScroll(View.FOCUS_DOWN));
+        if (socket != null && process != null && process.isAlive()) {
+            console.connect(socket, process);
+        }
+        if (stall != null) onStallDetected(stall);
+        else onStallCleared();
     }
 
     @Override
-    public void log(String text) {
+    public void onStatus(String text) {
+        if (disposed) return;
+        statePill.setText(text);
+        statePill.setTextColor("Powered off".equals(text) ? MUTED : OK_GREEN);
+        if ("Powered off".equals(text)) console.disconnect();
+    }
+
+    @Override
+    public void onLog(String text) {
+        appendLogLine(text);
+    }
+
+    private void appendLogLine(String text) {
         runOnUiThread(
                 () -> {
                     if (disposed) return;
@@ -429,6 +891,7 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
                     logPanel.post(() -> logPanel.fullScroll(View.FOCUS_DOWN));
                     if (text.startsWith("VM failed")
                             || text.startsWith("Import failed")
+                            || text.startsWith("Firmware import rejected")
                             || text.startsWith("QEMU exited")) {
                         logPanel.setVisibility(View.VISIBLE);
                     }
@@ -436,11 +899,36 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
     }
 
     @Override
-    public void console(java.io.File socket, Process process) {
-        runOnUiThread(
-                () -> {
-                    if (!disposed) console.connect(socket, process);
-                });
+    public void onConsole(File socket, Process process) {
+        if (!disposed) console.connect(socket, process);
+    }
+
+    @Override
+    public void onTelemetry(String summary) {
+        if (!disposed) telemetryBar.setText(summary);
+    }
+
+    @Override
+    public void onStallDetected(VmLauncher.StallReport report) {
+        if (disposed) return;
+        stallSummary.setText(
+                "No vCPU register or disk I/O progress across "
+                        + report.cpuCount
+                        + " vCPU(s) for "
+                        + report.idleSeconds
+                        + "s ("
+                        + report.programCounters
+                        + ", total disk="
+                        + (report.totalDiskBytes >> 20)
+                        + " MiB / "
+                        + report.totalDiskOps
+                        + " ops). Guest may still be waiting on interrupts.");
+        stallBanner.setVisibility(View.VISIBLE);
+    }
+
+    @Override
+    public void onStallCleared() {
+        if (!disposed) stallBanner.setVisibility(View.GONE);
     }
 
     @Override
@@ -458,8 +946,23 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
     protected void onDestroy() {
         disposed = true;
         if (console != null) console.dispose();
-        if (launcher != null) launcher.close();
         super.onDestroy();
+    }
+
+    private HorizontalScrollView horizontal(View content) {
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.addView(content);
+        return scroll;
+    }
+
+    private EditText number(LinearLayout group, String caption, int value) {
+        group.addView(label(caption, 13, TEXT));
+        EditText field = new EditText(this);
+        field.setInputType(InputType.TYPE_CLASS_NUMBER);
+        field.setText(Integer.toString(value));
+        group.addView(field);
+        return field;
     }
 
     private LinearLayout column() {
@@ -483,19 +986,18 @@ public final class WorkspaceActivity extends Activity implements VmLauncher.List
         return view;
     }
 
-    private Button button(String text, Runnable click) {
+    private Button actionButton(String text, int fillColor, Runnable click) {
         Button button = new Button(this);
         button.setText(text);
         button.setAllCaps(false);
+        button.setTextSize(12);
         button.setTextColor(TEXT);
-        GradientDrawable fill = back(0xff284054, 8);
-        button.setBackground(
-                new android.graphics.drawable.RippleDrawable(
-                        android.content.res.ColorStateList.valueOf(0x3669deb9), fill, null));
-        button.setMinHeight(dp(44));
-        button.setPadding(dp(13), 0, dp(13), 0);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, dp(44));
-        params.setMargins(dp(3), dp(4), dp(3), dp(4));
+        GradientDrawable fill = back(fillColor, 8);
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x364cc9f0), fill, null));
+        button.setMinHeight(dp(38));
+        button.setPadding(dp(11), 0, dp(11), 0);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, dp(38));
+        params.setMargins(dp(3), dp(3), dp(3), dp(3));
         button.setLayoutParams(params);
         button.setOnClickListener(view -> click.run());
         return button;

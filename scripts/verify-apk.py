@@ -1,9 +1,66 @@
-"""Check the payload that Android installs, including asset names after AAPT."""
+"""Check the payload that Android installs, including asset names and EDK2 firmware headers."""
 import gzip
 from io import BytesIO
 import struct
 import sys
 from zipfile import ZipFile
+
+PFLASH_BYTES = 64 * 1024**2
+FFS2_GUID = bytes.fromhex("78e58c8c3d8a1c4f9935896185c32dd3")
+FFS3_GUID = bytes.fromhex("7ac07354cb3dca4dbd6f1e9689e7349a")
+SYSTEM_NV_DATA_FV_GUID = bytes.fromhex("8d2bf1ff96768b4ca9852747075b4f50")
+AUTH_VARSTORE_GUID = bytes.fromhex("782cf3aa7b949a43a1802e144ec37792")
+STD_VARSTORE_GUID = bytes.fromhex("1636cfdd7532644198b6fe85707ffe7d")
+
+
+def is_uniform_bytes(buf):
+    return len(buf) > 0 and buf[0] in (0x00, 0xFF) and all(b == buf[0] for b in buf)
+
+
+def parse_fv(data, label):
+    assert data[0x28:0x2C] == b"_FVH", f"{label} missing _FVH signature"
+    fs_guid = data[0x10:0x20]
+    fv_len = struct.unpack_from("<Q", data, 0x20)[0]
+    hdr_len, _, ext_offset = struct.unpack_from("<HHH", data, 0x30)
+    assert 0 < fv_len <= PFLASH_BYTES, f"{label} invalid FV length"
+    assert 0x48 <= hdr_len <= 2048, f"{label} invalid FV header length"
+    if ext_offset:
+        assert hdr_len <= ext_offset <= 2048, f"{label} invalid FV extended header offset"
+        ext_size = struct.unpack_from("<I", data, ext_offset + 16)[0]
+        assert 20 <= ext_size <= 2048, f"{label} invalid FV extended header size"
+        return fs_guid, (ext_offset + ext_size + 7) & ~7
+    return fs_guid, (hdr_len + 7) & ~7
+
+
+def verify_edk2_pair(code_bytes, vars_bytes):
+    assert len(code_bytes) == PFLASH_BYTES, "code.fd must be 64 MiB"
+    assert len(vars_bytes) == PFLASH_BYTES, "vars.fd must be 64 MiB"
+    assert code_bytes != vars_bytes, "code.fd and vars.fd must not be identical"
+    assert not is_uniform_bytes(code_bytes[:4096]), "code.fd must not be blank"
+
+    code_guid, code_data_off = parse_fv(code_bytes[:4096], "code")
+    assert code_guid in (FFS2_GUID, FFS3_GUID), "code.fd must use FFS2 or FFS3 FileSystemGuid"
+    assert code_bytes[code_data_off : code_data_off + 16] not in (
+        AUTH_VARSTORE_GUID,
+        STD_VARSTORE_GUID,
+    ), "code.fd unexpectedly contains a Variable Store header"
+
+    vars_prefix = vars_bytes[:4096]
+    if not is_uniform_bytes(vars_prefix):
+        vars_guid, vars_data_off = parse_fv(vars_prefix, "vars")
+        assert vars_guid in (
+            SYSTEM_NV_DATA_FV_GUID,
+            FFS2_GUID,
+            FFS3_GUID,
+        ), "vars.fd has unsupported Firmware Volume FileSystemGuid"
+        has_varstore = vars_prefix[vars_data_off : vars_data_off + 16] in (
+            AUTH_VARSTORE_GUID,
+            STD_VARSTORE_GUID,
+        )
+        erased_payload = is_uniform_bytes(vars_prefix[vars_data_off : vars_data_off + 64])
+        assert has_varstore or (
+            vars_guid == SYSTEM_NV_DATA_FV_GUID and erased_payload
+        ), "vars.fd missing EDK2 Variable Store header or erased NVRAM region"
 
 
 def verify_arm64_elf(name, data):
@@ -20,9 +77,16 @@ def verify_arm64_elf(name, data):
 with ZipFile(sys.argv[1]) as apk:
     names = apk.namelist()
     prefix = "assets/fusion/"
-    for firmware in ("code", "vars"):
-        with apk.open(f"{prefix}{firmware}.fd.gzip") as asset, gzip.GzipFile(fileobj=asset) as image:
-            assert len(image.read()) == 64 * 1024**2, firmware
+    with apk.open(f"{prefix}code.fd.gzip") as c_asset, gzip.GzipFile(fileobj=c_asset) as c_img, \
+         apk.open(f"{prefix}vars.fd.gzip") as v_asset, gzip.GzipFile(fileobj=v_asset) as v_img:
+        verify_edk2_pair(c_img.read(), v_img.read())
+    has_alt_code = f"{prefix}code-alt.fd.gzip" in names
+    has_alt_vars = f"{prefix}vars-alt.fd.gzip" in names
+    assert has_alt_code == has_alt_vars, "Alternative firmware must ship as a matched CODE + VARS pair"
+    if has_alt_code:
+        with apk.open(f"{prefix}code-alt.fd.gzip") as c_asset, gzip.GzipFile(fileobj=c_asset) as c_img, \
+             apk.open(f"{prefix}vars-alt.fd.gzip") as v_asset, gzip.GzipFile(fileobj=v_asset) as v_img:
+            verify_edk2_pair(c_img.read(), v_img.read())
     assert apk.read(prefix + "frame.bin")
     with apk.open(prefix + "uefi-probe.iso") as image:
         image.seek(32769)
@@ -34,4 +98,4 @@ with ZipFile(sys.argv[1]) as apk:
     for library in libraries:
         assert library.startswith("lib/arm64-v8a/"), library
         verify_arm64_elf(library, apk.read(library))
-    print(f"Verified guest and firmware assets and {len(libraries)} ARM64 ELF files aligned for 16 KiB pages")
+    print(f"Verified guest, EDK2 CODE+VARS pair, and {len(libraries)} ARM64 ELF files aligned for 16 KiB pages")
