@@ -1,0 +1,10 @@
+plugins { id 'com.android.application' }
+android {
+ namespace 'com.osvision.arm'
+ compileSdk 36
+ compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+ defaultConfig { applicationId 'com.osvision.fusion'; minSdk 26; targetSdk 36; versionCode 601; versionName '6.1'; ndk { abiFilters 'arm64-v8a' } }
+ packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += ['**/*.so'] } }
+ sourceSets { main.assets.srcDir file('../guest-os/build/assets'); main.assets.srcDir file('../native-runtime/build/assets'); main.jniLibs.srcDir file('../native-runtime/build/jniLibs') }
+}
+dependencies { implementation project(':fusion-config'); implementation project(':fusion-engine'); implementation project(':fusion-display') }
