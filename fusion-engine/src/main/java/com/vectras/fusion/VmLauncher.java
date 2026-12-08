@@ -709,11 +709,12 @@ public final class VmLauncher {
                     new File("/sys/devices/system/cpu").toPath(), 4);
             if (!cpus.isEmpty()) {
                 // Set affinity before QEMU spawns its threads. If the cpuset changed, still boot.
-                String script = "if /system/bin/taskset -pc \"$1\" \"$$\" >/dev/null; then\n"
-                        + "  printf 'QEMU launch CPU affinity: %s\\n' \"$1\"\n"
+                String script = "if /system/bin/taskset -p \"$1\" \"$$\" >/dev/null; then\n"
+                        + "  printf 'QEMU launch CPU affinity: %s\\n' \"$2\"\n"
                         + "else\n  printf 'QEMU will use Android CPU scheduling.\\n'\nfi\n"
-                        + "shift\nexec \"$@\"";
-                args.addAll(0, Arrays.asList("/system/bin/sh", "-c", script, "fusion-affinity", cpus));
+                        + "shift 2\nexec \"$@\"";
+                args.addAll(0, Arrays.asList("/system/bin/sh", "-c", script, "fusion-affinity",
+                        HostCpuAffinity.hexMask(cpus), cpus));
                 return;
             }
         } catch (IOException | RuntimeException error) {

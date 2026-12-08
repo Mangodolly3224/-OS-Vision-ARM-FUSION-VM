@@ -24,6 +24,10 @@ public final class HostCpuAffinityTest {
             if (!"4,5,6,7".equals(HostCpuAffinity.performanceCpus(status, root, 4))) {
                 throw new AssertionError("Frequency fallback should select the four fastest CPUs");
             }
+            if (!"f0".equals(HostCpuAffinity.hexMask("4,5,6,7"))
+                    || !"17".equals(HostCpuAffinity.hexMask("0,1,2,4"))) {
+                throw new AssertionError("Android taskset requires a hexadecimal CPU mask");
+            }
             for (int cpu = 0; cpu < 8; cpu++) {
                 write(root.resolve("cpu" + cpu + "/cpu_capacity"), cpu < 4 ? "1024" : "512");
             }

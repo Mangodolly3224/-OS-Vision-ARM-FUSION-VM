@@ -1,6 +1,7 @@
 package com.vectras.fusion;
 
 import java.io.IOException;
+import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -39,6 +40,12 @@ final class HostCpuAffinity {
             if (line.startsWith(key)) return line.substring(key.length()).trim();
         }
         throw new IOException(key + " unavailable");
+    }
+
+    static String hexMask(String cpus) {
+        BigInteger mask = BigInteger.ZERO;
+        for (String cpu : cpus.split(",")) mask = mask.setBit(Integer.parseInt(cpu));
+        return mask.toString(16);
     }
 
     private static List<Cpu> rank(Path topology, Iterable<Integer> allowed, String metric)
