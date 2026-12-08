@@ -94,6 +94,7 @@ public final class VmLauncher {
     private final Listener listener;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ExecutorService controls = Executors.newSingleThreadExecutor();
+    private final ExecutorService termination = Executors.newSingleThreadExecutor();
     private final ScheduledExecutorService watchdog = Executors.newSingleThreadScheduledExecutor();
 
     private volatile Process process;
@@ -359,7 +360,10 @@ public final class VmLauncher {
             launcher.environment().put("TMPDIR", context.getCacheDir().getPath());
             Process child = launcher.start();
             process = child;
-            if (cancel) child.destroy();
+            if (cancel) {
+                VmProcessStop.stop(child, null);
+                return;
+            }
 
             QmpController qmpController = new QmpController(qmp);
             monitor = qmpController;
@@ -418,7 +422,18 @@ public final class VmLauncher {
             stopStallWatchdog();
             monitor = null;
             Process child = process;
-            if (child != null && child.isAlive()) child.destroyForcibly();
+            if (child != null && child.isAlive()) {
+                child.destroyForcibly();
+                boolean interrupted = false;
+                while (child.isAlive()) {
+                    try {
+                        child.waitFor();
+                    } catch (InterruptedException error) {
+                        interrupted = true;
+                    }
+                }
+                if (interrupted) Thread.currentThread().interrupt();
+            }
             process = null;
             busy = false;
             listener.stallCleared();
@@ -467,21 +482,23 @@ public final class VmLauncher {
                                 }
 
                                 QmpController.BlockIoTotals io = qmp.queryBlockIoTotals();
-                                QmpController.CpuSample cpu = qmp.sampleAllCpus();
-
-                                boolean firstSample = lastCpuDigest[0] == null;
-                                boolean diskChanged =
-                                        !firstSample
-                                                && (io.totalBytes != lastDiskBytes[0]
-                                                        || io.totalOps != lastDiskOps[0]);
-                                boolean cpuChanged =
-                                        !firstSample && !cpu.digest.equals(lastCpuDigest[0]);
-
-                                lastCpuDigest[0] = cpu.digest;
+                                boolean firstDiskSample = lastDiskBytes[0] < 0;
+                                boolean diskChanged = !firstDiskSample
+                                        && (io.totalBytes != lastDiskBytes[0]
+                                                || io.totalOps != lastDiskOps[0]);
                                 lastDiskBytes[0] = io.totalBytes;
                                 lastDiskOps[0] = io.totalOps;
 
-                                if (firstSample || diskChanged || cpuChanged) {
+                                // Advancing disk I/O already rules out this watchdog's idle criterion.
+                                // Avoid interrupting the VM to collect a full register dump in that case.
+                                QmpController.CpuSample cpu = firstDiskSample || diskChanged
+                                        ? null : qmp.sampleAllCpus();
+                                boolean cpuBaseline = lastCpuDigest[0] == null;
+                                boolean cpuChanged = cpu != null && !cpuBaseline
+                                        && !cpu.digest.equals(lastCpuDigest[0]);
+                                lastCpuDigest[0] = cpu == null ? null : cpu.digest;
+
+                                if (cpu == null || cpuBaseline || cpuChanged) {
                                     idleSeconds[0] = 0;
                                     if (alertRaised[0]) {
                                         alertRaised[0] = false;
@@ -834,16 +851,24 @@ public final class VmLauncher {
     }
 
     public void stop() {
+        if (cancel) return;
         cancel = true;
         stopStallWatchdog();
         Process child = process;
-        if (child != null) child.destroy();
+        QmpController current = monitor;
+        if (child != null) {
+            listener.status("Powering off");
+            termination.execute(() -> VmProcessStop.stop(child,
+                    current == null ? null : () -> current.execute("quit")));
+        }
     }
 
     public void close() {
         stop();
         watchdog.shutdownNow();
-        worker.shutdownNow();
+        if (process == null) worker.shutdownNow();
+        else worker.shutdown();
         controls.shutdownNow();
+        termination.shutdown();
     }
 }

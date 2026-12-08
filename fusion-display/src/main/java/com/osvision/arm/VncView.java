@@ -152,8 +152,7 @@ public class VncView extends View {
             s.out = out;
             request(s, false);
             log.accept("Integrated display connected: " + w + " x " + h);
-            byte[] bytes = new byte[4096 * 4];
-            int[] pixels = new int[4096];
+            RfbPixels decoder = new RfbPixels();
             while (!s.closed && process.isAlive()) {
                 int type = in.readUnsignedByte();
                 if (type == 0) {
@@ -175,19 +174,13 @@ public class VncView extends View {
                         if (enc != 0) throw new IOException("Unsupported RFB encoding: " + enc);
                         if (rw < 1 || rh < 1 || x + rw > s.w || y + rh > s.h)
                             throw new IOException("Invalid framebuffer rectangle");
-                        for (int line = 0; line < rh; line++) {
-                            in.readFully(bytes, 0, rw * 4);
-                            for (int col = 0; col < rw; col++) {
-                                int k = col * 4;
-                                pixels[col] =
-                                        0xff000000
-                                                | ((bytes[k + 2] & 255) << 16)
-                                                | ((bytes[k + 1] & 255) << 8)
-                                                | (bytes[k] & 255);
-                            }
+                        for (int row = 0; row < rh; row += RfbPixels.ROWS_PER_UPLOAD) {
+                            int rows = Math.min(RfbPixels.ROWS_PER_UPLOAD, rh - row);
+                            int[] pixels = decoder.read(in, rw, rows);
                             synchronized (frameLock) {
-                                if (current == s && frame != null)
-                                    frame.setPixels(pixels, 0, rw, x, y + line, rw, 1);
+                                if (current == s && frame != null) {
+                                    frame.setPixels(pixels, 0, rw, x, y + row, rw, rows);
+                                }
                             }
                         }
                     }
@@ -219,7 +212,7 @@ public class VncView extends View {
     }
 
     private void resize(Session s, int w, int h) throws IOException {
-        if (w < 1 || h < 1 || w > 4096 || h > 4096 || (long) w * h > 12000000)
+        if (w < 1 || h < 1 || w > RfbPixels.MAX_WIDTH || h > 4096 || (long) w * h > 12000000)
             throw new IOException("Unsupported framebuffer dimensions");
         s.w = w;
         s.h = h;

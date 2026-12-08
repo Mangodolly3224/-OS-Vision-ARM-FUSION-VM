@@ -1,15 +1,17 @@
-# OS Vision Fusion 6.0
+# OS Vision Computer
 
-OS Vision Fusion is an ARM64 virtual-machine workspace for Android. It uses a QEMU software CPU, so the ARM64 host needs neither root nor access to KVM. The Android app has its own package ID, `com.osvision.fusion`.
+OS Vision Computer is an ARM64 virtual-machine workspace for Android. It uses a QEMU software CPU, so the ARM64 host needs neither root nor access to KVM. The Android app has its own package ID, `com.osvision.fusion`.
 
-- `android-host` provides the machine library, console, hardware settings, and diagnostics. The console uses one local RFB framebuffer over a private Unix socket.
-- `fusion-core` owns QEMU launch, hardware policy, firmware, thin disk creation, installer import, and QMP.
+- `app` provides the machine library, hardware settings, and diagnostics.
+- `fusion-display` renders the local QEMU RFB console over a private Unix socket.
+- `fusion-engine` owns QEMU launch, firmware, storage, and QMP.
+- `fusion-config` contains hardware policy and VM configuration.
 - `guest-os` builds the ARM64 framebuffer probe extracted from OS Vision ARM and a new UEFI bootable test ISO. It packages matching AAVMF code and variable templates. These probes diagnose the emulator and firmware. Install a guest operating system from your own ARM64 media.
 - `native-runtime` records the checked ARM64 Termux QEMU and dependency packages. The build puts the executable in Android's native-library directory and includes the ROM and keymaps used by the console.
 
 ## Build
 
-Install JDK 17, Android SDK 35 and Build Tools 35.0.0. On Ubuntu install `binutils-aarch64-linux-gnu qemu-efi-aarch64 qemu-system-arm lld mtools xorriso patchelf`. Run `make all`. The sideload APK is `android-host/build/outputs/apk/debug/android-host-debug.apk`. It is signed with the build machine's Android debug key. Each continuous-integration runner can generate a different debug key.
+Install JDK 17, Android SDK 36 and Build Tools 36.0.0. On Ubuntu install `binutils-aarch64-linux-gnu qemu-efi-aarch64 qemu-system-arm lld mtools xorriso patchelf`. Run `make all`. The sideload APK is `app/build/outputs/apk/debug/app-debug.apk`. It is signed with the build machine's Android debug key. Each continuous-integration runner can generate a different debug key.
 
 `make guest` builds the firmware assets and the diagnostic guests. `python3 scripts/smoke-guest.py` boots them under Linux QEMU and checks the firmware shell, virtual CD boot, framebuffer size, and QMP pause and resume. `make test` runs the Fusion resource-policy checks. The two-job Actions workflow transfers the guest assets from the Linux job to the Android build.
 
