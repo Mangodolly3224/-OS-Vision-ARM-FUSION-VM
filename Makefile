@@ -18,6 +18,8 @@ test:
 	java -cp guest-os/build/tests com.osvision.arm.RfbPixelsTest
 	javac -d guest-os/build/tests fusion-engine/src/main/java/com/vectras/fusion/VmProcessStop.java fusion-tests/VmProcessStopTest.java
 	java -cp guest-os/build/tests com.vectras.fusion.VmProcessStopTest
+	javac -d guest-os/build/tests fusion-engine/src/main/java/com/vectras/fusion/HostCpuAffinity.java fusion-tests/HostCpuAffinityTest.java
+	java -cp guest-os/build/tests com.vectras.fusion.HostCpuAffinityTest
 
 .PHONY: benchmark
 benchmark:

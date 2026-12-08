@@ -2,7 +2,7 @@ name: OS Vision Computer 1.0
 
 on:
   push:
-    branches: [fusion/7.0-recovery, fusion/7.0-performance, fusion/7.0-file-backed-ram]
+    branches: [fusion/7.0-recovery, fusion/7.0-performance, fusion/7.0-file-backed-ram, fusion/7.0-tcg-storage]
   pull_request:
   workflow_dispatch:
 
@@ -17,7 +17,7 @@ jobs:
       - name: Install guest toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y binutils-aarch64-linux-gnu qemu-efi-aarch64 qemu-system-arm lld mtools xorriso
+          sudo apt-get install -y binutils-aarch64-linux-gnu qemu-efi-aarch64 qemu-system-arm qemu-utils lld mtools xorriso
       - run: make guest
       - run: python3 scripts/smoke-guest.py
       - uses: actions/upload-artifact@v4
@@ -57,14 +57,14 @@ jobs:
         run: ./gradlew :fusion-config:test :app:assembleDebug
       - name: Verify APK
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk OS-Vision-Computer-1.0.2-arm64.apk
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose OS-Vision-Computer-1.0.2-arm64.apk
-          python3 scripts/verify-apk.py OS-Vision-Computer-1.0.2-arm64.apk
-          sha256sum OS-Vision-Computer-1.0.2-arm64.apk > OS-Vision-Computer-1.0.2-arm64.apk.sha256
+          cp app/build/outputs/apk/debug/app-debug.apk OS-Vision-Computer-1.0.3-arm64.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose OS-Vision-Computer-1.0.3-arm64.apk
+          python3 scripts/verify-apk.py OS-Vision-Computer-1.0.3-arm64.apk
+          sha256sum OS-Vision-Computer-1.0.3-arm64.apk > OS-Vision-Computer-1.0.3-arm64.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: OS-Vision-Computer-1.0.2-arm64
+          name: OS-Vision-Computer-1.0.3-arm64
           path: |
-            OS-Vision-Computer-1.0.2-arm64.apk
-            OS-Vision-Computer-1.0.2-arm64.apk.sha256
+            OS-Vision-Computer-1.0.3-arm64.apk
+            OS-Vision-Computer-1.0.3-arm64.apk.sha256
           if-no-files-found: error

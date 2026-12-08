@@ -38,21 +38,25 @@ def wait_for(log, marker, process):
     raise RuntimeError(f"Did not observe {marker!r}:\n{output}")
 
 
-def run(work, name, args, marker, verify, file_backed_ram=False):
+def run(work, name, args, marker, verify, tuned_profile=False):
     log = work / f"{name}.log"
     endpoint = work / f"{name}.sock"
     machine = "virt,gic-version=3"
     memory = "512"
-    if file_backed_ram:
+    cpu = "cortex-a72"
+    accel = "tcg,thread=multi,tb-size=32"
+    if tuned_profile:
         backing = work / "ram-backing"
         backing.mkdir()
         machine += ",memory-backend=guestmem"
         memory = "4096"
+        cpu = "max,pauth-impdef=on,sve=off,sme=off"
+        accel = "tcg,thread=multi,tb-size=384"
         args = [*args, "-object",
-                f"memory-backend-file,id=guestmem,size=4096M,mem-path={backing},share=on,prealloc=off",
+                f"memory-backend-file,id=guestmem,size=4096M,mem-path={backing},share=on,prealloc=off,discard-data=on",
                 "-device", "virtio-balloon-pci,id=balloon0"]
-    command = ["qemu-system-aarch64", "-machine", machine, "-cpu", "cortex-a72",
-               "-accel", "tcg,thread=multi,tb-size=32", "-m", memory, "-display", "none",
+    command = ["qemu-system-aarch64", "-machine", machine, "-cpu", cpu,
+               "-accel", accel, "-m", memory, "-display", "none",
                "-device", "ramfb", "-serial", "stdio", "-monitor", "none", "-nic", "none",
                "-qmp", f"unix:{endpoint},server=on,wait=off", *args]
     with log.open("wb") as output, subprocess.Popen(
@@ -66,12 +70,19 @@ def run(work, name, args, marker, verify, file_backed_ram=False):
                     assert "QMP" in json.loads(replies.readline())
                     qmp(replies, connection, "qmp_capabilities")
                     assert qmp(replies, connection, "query-status")["running"]
-                    if file_backed_ram:
+                    if tuned_profile:
                         backend = next(device for device in qmp(replies, connection, "query-memdev")
                                        if device["id"] == "guestmem")
                         assert backend["size"] == 4 << 30 and backend["share"] and not backend["prealloc"]
                         assert not any(backing.iterdir()), "QEMU left a named RAM backing file"
-                        qmp(replies, connection, "balloon", {"value": 2 << 30})
+                        assert len(qmp(replies, connection, "query-cpus-fast")) == 4
+                        threads = qmp(replies, connection, "query-iothreads")
+                        assert {thread["id"] for thread in threads} == {"iothread0"}
+                        devices = {device["device"]: device.get("inserted", {})
+                                   for device in qmp(replies, connection, "query-block")}
+                        assert devices["os"]["drv"] == "qcow2" and devices["os"]["cache"]["direct"]
+                        assert devices["installer"]["ro"] and devices["drivers"]["ro"]
+                        qmp(replies, connection, "balloon", {"value": 1450 << 20})
                         # The UEFI probe has no guest balloon driver. QMP acceptance is asynchronous.
                         assert qmp(replies, connection, "query-balloon")["actual"] == 4 << 30
                     if verify:
@@ -103,23 +114,30 @@ with tempfile.TemporaryDirectory(prefix="fusion-") as directory:
     for name in ("code", "vars"):
         with gzip.open(ASSETS / f"{name}.fd.gzip", "rb") as source, (work / f"{name}.fd").open("wb") as dest:
             shutil.copyfileobj(source, dest)
-    firmware = ["-smp", "2",
-                "-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={work / 'code.fd'}",
+    firmware = ["-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={work / 'code.fd'}",
                 "-drive", f"if=pflash,unit=1,format=raw,file={work / 'vars.fd'}",
                 "-device", "qemu-xhci,id=usb", "-device", "usb-kbd,bus=usb.0",
                 "-device", "usb-tablet,bus=usb.0"]
-    run(work, "UEFI", firmware, "UEFI Interactive Shell", False)
+    run(work, "UEFI", ["-smp", "2", *firmware], "UEFI Interactive Shell", False)
     with gzip.open(ASSETS / "vars.fd.gzip", "rb") as source, (work / "vars.fd").open("wb") as dest:
         shutil.copyfileobj(source, dest)
     media = ASSETS / "uefi-probe.iso"
-    run(work, "UEFI CD boot", [*firmware,
+    run(work, "UEFI CD boot", ["-smp", "2", *firmware,
         "-drive", f"if=none,id=installer,media=cdrom,readonly=on,format=raw,file={media}",
         "-device", "virtio-scsi-pci,id=scsi",
         "-device", "scsi-cd,bus=scsi.0,drive=installer,bootindex=1"],
         "OS Vision UEFI media probe reached entry", False)
     with gzip.open(ASSETS / "vars.fd.gzip", "rb") as source, (work / "vars.fd").open("wb") as dest:
         shutil.copyfileobj(source, dest)
-    run(work, "File-backed RAM USB boot", [*firmware,
+    disk = work / "system.qcow2"
+    subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", str(disk), "64M"], check=True)
+    run(work, "Tuned TCG USB boot with VirtIO disk", [*firmware,
+        "-smp", "4,sockets=1,cores=4,threads=1",
         "-drive", f"if=none,id=installer,media=cdrom,readonly=on,format=raw,file={media}",
-        "-device", "usb-storage,bus=usb.0,drive=installer,removable=on,bootindex=1"],
-        "OS Vision UEFI media probe reached entry", False, file_backed_ram=True)
+        "-device", "usb-storage,bus=usb.0,drive=installer,removable=on,bootindex=1",
+        "-drive", f"if=none,id=drivers,media=cdrom,readonly=on,format=raw,file={media}",
+        "-device", "usb-storage,bus=usb.0,drive=drivers,removable=on",
+        "-object", "iothread,id=iothread0",
+        "-drive", f"if=none,id=os,format=qcow2,discard=unmap,file={disk},cache=none,aio=threads",
+        "-device", "virtio-blk-pci,drive=os,iothread=iothread0,serial=OSVISION,bootindex=2"],
+        "OS Vision UEFI media probe reached entry", False, tuned_profile=True)

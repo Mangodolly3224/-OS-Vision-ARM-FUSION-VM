@@ -90,6 +90,7 @@ public final class VmLauncher {
     private static final int STALL_POLL_SECONDS = 30;
     private static final int STALL_BOOT_GRACE_SECONDS = 45;
     private static final int BALLOON_TARGET_MIB = 2048;
+    private static final int LOW_BALLOON_TARGET_MIB = 1450;
     private static final int FILE_BACKED_RAM_MIB = FusionPolicy.WINDOWS_RECOMMENDED_MIN_MIB;
     private static final int RAM_BACKING_SPACE_MIB = FILE_BACKED_RAM_MIB + 1024;
 
@@ -172,6 +173,14 @@ public final class VmLauncher {
             boolean fileBackedRam,
             FirmwareProfile firmwareProfile,
             int stallTimeoutSeconds) {
+        start(id, boot, requestedMemory, cores, adaptiveMemory, fileBackedRam, false, false,
+                firmwareProfile, stallTimeoutSeconds);
+    }
+
+    public void start(
+            String id, Boot boot, int requestedMemory, int cores, boolean adaptiveMemory,
+            boolean fileBackedRam, boolean tunedTcg, boolean virtioDisk,
+            FirmwareProfile firmwareProfile, int stallTimeoutSeconds) {
         if (busy) return;
         busy = true;
         cancel = false;
@@ -187,6 +196,8 @@ public final class VmLauncher {
                                 cores,
                                 adaptiveMemory,
                                 fileBackedRam,
+                                tunedTcg,
+                                virtioDisk,
                                 firmwareProfile == null ? FirmwareProfile.PRIMARY : firmwareProfile,
                                 stallTimeoutSeconds));
     }
@@ -198,17 +209,21 @@ public final class VmLauncher {
     }
 
     public void importIso(String id, Uri source) {
+        importIso(id, source, false);
+    }
+
+    public void importIso(String id, Uri source, boolean driverMedia) {
         if (busy) return;
         busy = true;
-        listener.status("Importing installer");
+        listener.status(driverMedia ? "Importing VirtIO drivers" : "Importing installer");
         worker.execute(
                 () -> {
                     try {
                         File profile = profile(id);
                         Files.createDirectories(profile.toPath());
-                        File installer = new File(profile, "installer.iso");
+                        File installer = new File(profile, driverMedia ? "virtio-drivers.iso" : "installer.iso");
                         new VmStorage(context, profile).importIso(source, installer);
-                        listener.log("Installer ready.");
+                        listener.log(driverMedia ? "VirtIO driver ISO ready." : "Installer ready.");
                         try (ParcelFileDescriptor descriptor =
                                 ParcelFileDescriptor.open(
                                         installer, ParcelFileDescriptor.MODE_READ_ONLY)) {
@@ -268,6 +283,8 @@ public final class VmLauncher {
             int cores,
             boolean adaptiveMemory,
             boolean fileBackedRamRequested,
+            boolean tunedTcgRequested,
+            boolean virtioDisk,
             FirmwareProfile firmwareProfile,
             int stallTimeoutSeconds) {
         File display = new File(context.getCacheDir(), "fusion-rfb.sock");
@@ -283,6 +300,7 @@ public final class VmLauncher {
                     resolveMemory(requestedMemory, cores, adaptiveMemory, boot, fileBackedRam);
             int tcgBudgetMiB = fileBackedRam ? BALLOON_TARGET_MIB : effectiveMemory;
             boolean singleThreadTcg = (boot == Boot.RECOVERY_ISO || boot == Boot.INSTALLER_A72);
+            boolean tunedTcg = tunedTcgRequested && fileBackedRam && !singleThreadTcg && cores == 4;
 
             if (boot == Boot.INSTALLER_A72) {
                 listener.log(
@@ -305,6 +323,8 @@ public final class VmLauncher {
             String acceleration = singleThreadTcg || cores <= 2
                     ? FusionPolicy.armAcceleration(tcgBudgetMiB, singleThreadTcg)
                     : "tcg,thread=multi,tb-size=" + (tcgBudgetMiB >= 3072 ? 128 : 64);
+            if (tunedTcg) acceleration = "tcg,thread=multi,tb-size=384";
+            String maxCpu = tunedTcg ? "max,pauth-impdef=on,sve=off,sme=off" : "max,pauth-impdef=on";
             List<String> args =
                     new ArrayList<>(
                             Arrays.asList(
@@ -319,12 +339,13 @@ public final class VmLauncher {
                                             : boot == Boot.INSTALLER_N1
                                                     ? "neoverse-n1"
                                                     : (installerBoot(boot) || boot == Boot.DISK)
-                                                            ? "max,pauth-impdef=on"
+                                                            ? maxCpu
                                                             : "cortex-a72",
                                     "-accel",
                                     acceleration,
                                     "-smp",
-                                    Integer.toString(boot == Boot.RECOVERY_ISO ? 1 : cores),
+                                    tunedTcg ? "4,sockets=1,cores=4,threads=1"
+                                            : Integer.toString(boot == Boot.RECOVERY_ISO ? 1 : cores),
                                     "-m",
                                     Integer.toString(effectiveMemory),
                                     "-display",
@@ -368,9 +389,10 @@ public final class VmLauncher {
                                 "usb-kbd,bus=usb.0",
                                 "-device",
                                 "usb-tablet,bus=usb.0"));
-                configureStorage(args, profile, storage, boot);
+                configureStorage(args, profile, storage, boot, virtioDisk);
             }
             if (fileBackedRam) configureFileBackedRam(args);
+            if (tunedTcg) configureCpuAffinity(args);
 
             listener.log("Boot configuration: " + args);
             if (cancel) return;
@@ -401,6 +423,8 @@ public final class VmLauncher {
                                 QmpController current = monitor;
                                 if (current == null || process != child) return;
                                 listener.log("QMP boot status: " + current.execute("query-status"));
+                                if (virtioDisk && windowsTargetBoot(boot) && boot != Boot.RECOVERY_ISO)
+                                    listener.log("QMP I/O threads: " + current.execute("query-iothreads"));
                                 if (fileBackedRam) logHostProcessMemory(current);
                                 return;
                             } catch (InterruptedException e) {
@@ -603,7 +627,8 @@ public final class VmLauncher {
                 idleTag);
     }
 
-    private void configureStorage(List<String> args, File profile, VmStorage storage, Boot boot)
+    private void configureStorage(List<String> args, File profile, VmStorage storage, Boot boot,
+            boolean virtioDisk)
             throws IOException {
         if (boot == Boot.FIRMWARE) return;
         if (boot == Boot.UEFI_MEDIA_PROBE) {
@@ -637,12 +662,23 @@ public final class VmLauncher {
         }
         if (!disk.isFile())
             throw new IOException("This VM has no system disk. Start with an installer.");
-        args.addAll(
-                Arrays.asList(
-                        "-drive",
-                        "if=none,id=os,format=qcow2,discard=unmap,file=" + disk,
-                        "-device",
-                        "nvme,drive=os,serial=OSVISION,bootindex=2"));
+        String diskDrive = "if=none,id=os,format=qcow2,discard=unmap,file=" + disk;
+        if (virtioDisk) {
+            args.addAll(Arrays.asList("-object", "iothread,id=iothread0",
+                    "-drive", diskDrive + ",cache=none,aio=threads",
+                    "-device", "virtio-blk-pci,drive=os,iothread=iothread0,serial=OSVISION,bootindex=2"));
+            listener.log("VirtIO system disk uses iothread0. Windows requires the ARM64 viostor driver.");
+        } else {
+            args.addAll(Arrays.asList("-drive", diskDrive,
+                    "-device", "nvme,drive=os,serial=OSVISION,bootindex=2"));
+        }
+        File drivers = new File(profile, "virtio-drivers.iso");
+        if (drivers.isFile()) {
+            args.addAll(Arrays.asList("-drive",
+                    "if=none,id=drivers,media=cdrom,readonly=on,format=raw,file=" + drivers,
+                    "-device", "usb-storage,bus=usb.0,drive=drivers,removable=on"));
+            listener.log("Attached the VirtIO driver ISO read-only.");
+        }
     }
 
     private static void attachInstaller(List<String> args, File iso) {
@@ -663,8 +699,27 @@ public final class VmLauncher {
         String path = directory.getAbsolutePath().replace(",", ",,");
         args.addAll(Arrays.asList(
                 "-object", "memory-backend-file,id=guestmem,size=" + FILE_BACKED_RAM_MIB
-                        + "M,mem-path=" + path + ",share=on,prealloc=off",
+                        + "M,mem-path=" + path + ",share=on,prealloc=off,discard-data=on",
                 "-device", "virtio-balloon-pci,id=balloon0"));
+    }
+
+    private void configureCpuAffinity(List<String> args) {
+        try {
+            String cpus = HostCpuAffinity.performanceCpus(new File("/proc/thread-self/status").toPath(),
+                    new File("/sys/devices/system/cpu").toPath(), 4);
+            if (!cpus.isEmpty()) {
+                // Set affinity before QEMU spawns its threads. If the cpuset changed, still boot.
+                String script = "if /system/bin/taskset -pc \"$1\" \"$$\" >/dev/null; then\n"
+                        + "  printf 'QEMU launch CPU affinity: %s\\n' \"$1\"\n"
+                        + "else\n  printf 'QEMU will use Android CPU scheduling.\\n'\nfi\n"
+                        + "shift\nexec \"$@\"";
+                args.addAll(0, Arrays.asList("/system/bin/sh", "-c", script, "fusion-affinity", cpus));
+                return;
+            }
+        } catch (IOException | RuntimeException error) {
+            listener.log("CPU affinity unavailable: " + error.getMessage());
+        }
+        listener.log("QEMU will use Android's CPU scheduling.");
     }
 
     private static final class HostMemory {
@@ -883,7 +938,7 @@ public final class VmLauncher {
         }
         controls.execute(() -> {
             if (current != monitor) return;
-            if (targetMiB != null && targetMiB != BALLOON_TARGET_MIB
+            if (targetMiB != null && targetMiB != BALLOON_TARGET_MIB && targetMiB != LOW_BALLOON_TARGET_MIB
                     && targetMiB != FILE_BACKED_RAM_MIB) {
                 listener.log("Unsupported memory balloon target.");
                 return;
@@ -906,7 +961,9 @@ public final class VmLauncher {
 
     private void logHostProcessMemory(QmpController current) {
         try {
-            int tid = current.queryVcpuThreadId();
+            List<Integer> threads = current.queryVcpuThreadIds();
+            if (threads.isEmpty()) throw new IOException("QEMU reported no vCPU threads");
+            int tid = threads.get(0);
             if (tid <= 0) throw new IOException("Invalid QEMU thread ID");
             File proc = new File("/proc", Integer.toString(tid));
             List<String> measurements = new ArrayList<>();
@@ -924,6 +981,13 @@ public final class VmLauncher {
                 // Android may restrict the OOM score even when status is readable.
             }
             listener.log("QEMU host process: " + String.join(" · ", measurements));
+            List<String> masks = new ArrayList<>();
+            for (int thread : threads) {
+                String allowed = HostCpuAffinity.field(new File("/proc/" + thread + "/status").toPath(),
+                        "Cpus_allowed_list:");
+                masks.add("thread " + thread + " on " + allowed);
+            }
+            listener.log("QEMU vCPU affinity: " + String.join(" · ", masks));
         } catch (Exception error) {
             listener.log("QEMU host process memory unavailable: " + error.getMessage());
         }

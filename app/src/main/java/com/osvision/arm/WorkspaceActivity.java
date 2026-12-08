@@ -58,6 +58,7 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
     private static final int PICK_FIRMWARE_CODE = 12;
     private static final int PICK_FIRMWARE_VARS = 13;
     private static final int REQ_NOTIF = 14;
+    private static final int PICK_DRIVER_ISO = 15;
 
     private final StringBuilder diagnostics = new StringBuilder();
     private SharedPreferences settings;
@@ -521,21 +522,21 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
                 diagnostic ? 1 : cores(),
                 !diagnostic && adaptiveRam(),
                 fileBackedRam(),
+                tunedTcg(),
+                virtioDisk(),
                 firmwareProfile(),
                 stallTimeoutSeconds());
     }
 
     private void guestMemoryMenu() {
+        Integer[] targets = {null, 2048, 1450, 4096};
         new AlertDialog.Builder(this)
                 .setTitle("Guest Memory")
                 .setItems(new String[] {"Inspect memory", "Request 2048 MiB balloon target",
-                        "Restore 4096 MiB"}, (dialog, index) -> {
+                        "Request 1450 MiB balloon target (experimental)", "Restore 4096 MiB"}, (dialog, index) -> {
                     if (service == null) return;
                     logPanel.setVisibility(View.VISIBLE);
-                    Integer targetMiB = null;
-                    if (index == 1) targetMiB = 2048;
-                    if (index == 2) targetMiB = 4096;
-                    service.guestMemory(targetMiB);
+                    service.guestMemory(targets[index]);
                 })
                 .show();
     }
@@ -583,10 +584,16 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
         fileBacked.setText("File-backed RAM (experimental, 4096 MiB only)");
         fileBacked.setChecked(fileBackedRam());
         fields.addView(fileBacked);
+        CheckBox tuned = new CheckBox(this);
+        tuned.setText("384 MiB TCG cache and preferred performance cores (experimental)");
+        tuned.setChecked(tunedTcg());
+        fields.addView(tuned);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(fields);
 
         new AlertDialog.Builder(this)
                 .setTitle("Processors & Memory")
-                .setView(fields)
+                .setView(scroll)
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton(
                         "Save",
@@ -604,11 +611,17 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
                                             .show();
                                     return;
                                 }
+                                if (tuned.isChecked() && (!fileBacked.isChecked() || cpu != 4)) {
+                                    Toast.makeText(this, "Enable file-backed RAM and set 4 vCPUs for TCG tuning.",
+                                            Toast.LENGTH_LONG).show();
+                                    return;
+                                }
                                 settings.edit()
                                         .putInt(selected + ".ram", mib)
                                         .putInt(selected + ".cpu", cpu)
                                         .putBoolean(selected + ".adaptiveRam", adaptive.isChecked())
                                         .putBoolean(selected + ".fileBackedRam", fileBacked.isChecked())
+                                        .putBoolean(selected + ".tunedTcg", tuned.isChecked())
                                         .apply();
                                 refreshMachine();
                             } catch (NumberFormatException error) {
@@ -673,12 +686,23 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
                 "Virtual Disk (system.qcow2): "
                         + (hasDisk ? "Present (preserved)" : "Created on first installer boot")
                         + "\nInstall Media (installer.iso): "
-                        + (hasIso ? "Attached read-only" : "None imported");
+                        + (hasIso ? "Attached on installer boot" : "None imported");
+        CheckBox useVirtio = new CheckBox(this);
+        useVirtio.setText("Use VirtIO system disk with I/O thread (ARM64 viostor driver required)");
+        useVirtio.setChecked(virtioDisk());
+        if (service == null || !service.busy()) {
+            useVirtio.setOnCheckedChangeListener((button, checked) ->
+                    settings.edit().putBoolean(selected + ".virtioDisk", checked).apply());
+        } else {
+            useVirtio.setEnabled(false);
+        }
         new AlertDialog.Builder(this)
                 .setTitle("Storage & CD/DVD")
                 .setMessage(summary)
+                .setView(useVirtio)
                 .setNegativeButton("Close", null)
                 .setPositiveButton("Import ISO…", (d, i) -> pickInstaller())
+                .setNeutralButton("Driver ISO…", (d, i) -> pickIso(PICK_DRIVER_ISO))
                 .show();
     }
 
@@ -714,10 +738,14 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
     }
 
     private void pickInstaller() {
+        pickIso(PICK_ISO);
+    }
+
+    private void pickIso(int request) {
         if (!available()) return;
         Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*");
         pick.addCategory(Intent.CATEGORY_OPENABLE);
-        startActivityForResult(pick, PICK_ISO);
+        startActivityForResult(pick, request);
     }
 
     @Override
@@ -727,8 +755,8 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
             if (request == PICK_FIRMWARE_VARS) pendingCustomCodeUri = null;
             return;
         }
-        if (request == PICK_ISO) {
-            service.importIso(selected, name(selected), data.getData());
+        if (request == PICK_ISO || request == PICK_DRIVER_ISO) {
+            service.importIso(selected, name(selected), data.getData(), request == PICK_DRIVER_ISO);
         } else if (request == PICK_FIRMWARE_CODE) {
             pendingCustomCodeUri = data.getData();
             Toast.makeText(this, "Step 2: Select matching 64 MiB VARS file", Toast.LENGTH_LONG)
@@ -960,6 +988,14 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
 
     private boolean fileBackedRam() {
         return settings.getBoolean(selected + ".fileBackedRam", false);
+    }
+
+    private boolean tunedTcg() {
+        return settings.getBoolean(selected + ".tunedTcg", false);
+    }
+
+    private boolean virtioDisk() {
+        return settings.getBoolean(selected + ".virtioDisk", false);
     }
 
     private int stallTimeoutSeconds() {

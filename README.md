@@ -11,7 +11,7 @@ OS Vision Computer is an ARM64 virtual-machine workspace for Android. It uses a 
 
 ## Build
 
-Install JDK 17, Android SDK 36 and Build Tools 36.0.0. On Ubuntu install `binutils-aarch64-linux-gnu qemu-efi-aarch64 qemu-system-arm lld mtools xorriso patchelf`. Run `make all`. The sideload APK is `app/build/outputs/apk/debug/app-debug.apk`. It is signed with the build machine's Android debug key. Each continuous-integration runner can generate a different debug key.
+Install JDK 17, Android SDK 36 and Build Tools 36.0.0. On Ubuntu install `binutils-aarch64-linux-gnu qemu-efi-aarch64 qemu-system-arm qemu-utils lld mtools xorriso patchelf`. Run `make all`. The sideload APK is `app/build/outputs/apk/debug/app-debug.apk`. It is signed with the build machine's Android debug key. Each continuous-integration runner can generate a different debug key.
 
 `make guest` builds the firmware assets and the diagnostic guests. `python3 scripts/smoke-guest.py` boots them under Linux QEMU and checks the firmware shell, virtual CD boot, framebuffer size, and QMP pause and resume. `make test` runs the Fusion resource-policy checks. The two-job Actions workflow transfers the guest assets from the Linux job to the Android build.
 
@@ -25,7 +25,11 @@ TianoCore receives the matched code and variables pflash pair and all boot devic
 
 Under **Settings → Processors & Memory**, set **4096 MiB** and enable **File-backed RAM**. Standard disk and installer boots use a sparse backing file in Android's internal cache. QEMU unlinks the file when it opens it and releases the storage when it exits. Fusion checks for a 2 GiB safe RAM budget and 5 GiB free storage before launching. Guest activity can still drive resident memory above 2 GiB, trigger storage writes, or cause Android to stop the VM under memory pressure.
 
-Once the installed guest has an ARM64 VirtIO balloon driver, open **Virtual Machine → Guest Memory** to request 2048 MiB or restore 4096 MiB. **Inspect memory** shows guest RAM reported by QMP and host RSS where Android allows access. The QMP target is asynchronous and the balloon depends on the guest driver. Keep Windows' pagefile system-managed, especially while testing a reduced memory target.
+With four vCPUs and file-backed RAM, **Processors & Memory** also offers an experimental 384 MiB TCG cache and performance-core preference. Fusion ranks CPUs inside its Android cpuset using capacity or maximum frequency and applies affinity when usable. **Inspect memory** reports per-vCPU affinity alongside host RSS where Android allows access. A larger cache raises the possible host working set, so compare this setting with the default profile on the same workload.
+
+Under **Storage & CD/DVD**, import an ISO containing the ARM64 VirtIO drivers. Fusion attaches it read-only alongside the Windows installer or on a system disk boot. The optional **Use VirtIO system disk with I/O thread** setting exposes the same QCOW2 image through VirtIO block with direct host I/O. Windows Setup needs the ARM64 `viostor` driver to see the disk. Keep NVMe selected for existing guests until the VirtIO boot driver is ready, and switch back to NVMe if the change prevents boot.
+
+Once the installed guest has an ARM64 VirtIO balloon driver, open **Virtual Machine → Guest Memory** to request 2048 MiB, try 1450 MiB, or restore 4096 MiB. The QMP target is asynchronous and measures guest RAM after balloon inflation. Actual host RSS depends on guest activity, QEMU overhead, and the Android kernel. Keep Windows' pagefile system-managed while testing.
 
 ## Source history
 

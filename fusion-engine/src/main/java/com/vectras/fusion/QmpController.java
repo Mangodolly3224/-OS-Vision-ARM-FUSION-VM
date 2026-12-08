@@ -74,9 +74,13 @@ public final class QmpController {
         execute("balloon", new JSONObject().put("value", targetBytes));
     }
 
-    public int queryVcpuThreadId() throws Exception {
-        return execute("query-cpus-fast").getJSONArray("return").getJSONObject(0)
-                .getInt("thread-id");
+    public List<Integer> queryVcpuThreadIds() throws Exception {
+        JSONArray cpus = execute("query-cpus-fast").getJSONArray("return");
+        List<Integer> threads = new ArrayList<>(cpus.length());
+        for (int index = 0; index < cpus.length(); index++) {
+            threads.add(cpus.getJSONObject(index).getInt("thread-id"));
+        }
+        return threads;
     }
 
     public String queryStatusName() throws Exception {

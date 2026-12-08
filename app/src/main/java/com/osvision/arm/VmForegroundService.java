@@ -165,6 +165,8 @@ public final class VmForegroundService extends Service implements VmLauncher.Lis
             int cores,
             boolean adaptiveMemory,
             boolean fileBackedRam,
+            boolean tunedTcg,
+            boolean virtioDisk,
             VmLauncher.FirmwareProfile firmwareProfile,
             int stallTimeoutSeconds) {
         if (launcher.busy()) return;
@@ -174,15 +176,15 @@ public final class VmForegroundService extends Service implements VmLauncher.Lis
         promoteForeground("Starting " + vmName + "…");
         acquireWakeLock();
         launcher.start(
-                vmId, boot, memoryMiB, cores, adaptiveMemory, fileBackedRam, firmwareProfile,
-                stallTimeoutSeconds);
+                vmId, boot, memoryMiB, cores, adaptiveMemory, fileBackedRam, tunedTcg,
+                virtioDisk, firmwareProfile, stallTimeoutSeconds);
     }
 
-    public void importIso(String vmId, String vmName, Uri uri) {
+    public void importIso(String vmId, String vmName, Uri uri, boolean driverMedia) {
         if (launcher.busy()) return;
         activeVmName = vmName;
-        promoteForeground("Importing installer ISO…");
-        launcher.importIso(vmId, uri);
+        promoteForeground(driverMedia ? "Importing VirtIO driver ISO…" : "Importing installer ISO…");
+        launcher.importIso(vmId, uri, driverMedia);
     }
 
     public void importCustomFirmwarePair(String vmId, String vmName, Uri codeUri, Uri varsUri) {
