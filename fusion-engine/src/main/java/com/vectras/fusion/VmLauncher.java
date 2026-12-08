@@ -89,6 +89,9 @@ public final class VmLauncher {
 
     private static final int STALL_POLL_SECONDS = 30;
     private static final int STALL_BOOT_GRACE_SECONDS = 45;
+    private static final int BALLOON_TARGET_MIB = 2048;
+    private static final int FILE_BACKED_RAM_MIB = FusionPolicy.WINDOWS_RECOMMENDED_MIN_MIB;
+    private static final int RAM_BACKING_SPACE_MIB = FILE_BACKED_RAM_MIB + 1024;
 
     private final Context context;
     private final Listener listener;
@@ -152,7 +155,12 @@ public final class VmLauncher {
     }
 
     public void start(String id, Boot boot, int memory, int cores) {
-        start(id, boot, memory, cores, true, FirmwareProfile.PRIMARY, 120);
+        start(id, boot, memory, cores, true, false, FirmwareProfile.PRIMARY, 120);
+    }
+
+    public void start(String id, Boot boot, int memory, int cores, boolean adaptiveMemory,
+            FirmwareProfile firmwareProfile, int stallTimeoutSeconds) {
+        start(id, boot, memory, cores, adaptiveMemory, false, firmwareProfile, stallTimeoutSeconds);
     }
 
     public void start(
@@ -161,6 +169,7 @@ public final class VmLauncher {
             int requestedMemory,
             int cores,
             boolean adaptiveMemory,
+            boolean fileBackedRam,
             FirmwareProfile firmwareProfile,
             int stallTimeoutSeconds) {
         if (busy) return;
@@ -177,6 +186,7 @@ public final class VmLauncher {
                                 requestedMemory,
                                 cores,
                                 adaptiveMemory,
+                                fileBackedRam,
                                 firmwareProfile == null ? FirmwareProfile.PRIMARY : firmwareProfile,
                                 stallTimeoutSeconds));
     }
@@ -257,6 +267,7 @@ public final class VmLauncher {
             int requestedMemory,
             int cores,
             boolean adaptiveMemory,
+            boolean fileBackedRamRequested,
             FirmwareProfile firmwareProfile,
             int stallTimeoutSeconds) {
         File display = new File(context.getCacheDir(), "fusion-rfb.sock");
@@ -266,7 +277,11 @@ public final class VmLauncher {
             File profile = profile(id);
             Files.createDirectories(profile.toPath());
 
-            int effectiveMemory = resolveMemory(requestedMemory, cores, adaptiveMemory, boot);
+            boolean fileBackedRam = fileBackedRamRequested
+                    && windowsTargetBoot(boot) && boot != Boot.RECOVERY_ISO;
+            int effectiveMemory =
+                    resolveMemory(requestedMemory, cores, adaptiveMemory, boot, fileBackedRam);
+            int tcgBudgetMiB = fileBackedRam ? BALLOON_TARGET_MIB : effectiveMemory;
             boolean singleThreadTcg = (boot == Boot.RECOVERY_ISO || boot == Boot.INSTALLER_A72);
 
             if (boot == Boot.INSTALLER_A72) {
@@ -283,6 +298,13 @@ public final class VmLauncher {
             VmStorage storage = new VmStorage(context, profile);
             storage.prepare(boot == Boot.PROBE, firmwareProfile);
 
+            String machine = boot == Boot.INSTALLER_A72
+                    ? "virt,gic-version=2,virtualization=off,highmem=on"
+                    : "virt,gic-version=3,virtualization=off,highmem=on";
+            if (fileBackedRam) machine += ",memory-backend=guestmem";
+            String acceleration = singleThreadTcg || cores <= 2
+                    ? FusionPolicy.armAcceleration(tcgBudgetMiB, singleThreadTcg)
+                    : "tcg,thread=multi,tb-size=" + (tcgBudgetMiB >= 3072 ? 128 : 64);
             List<String> args =
                     new ArrayList<>(
                             Arrays.asList(
@@ -290,9 +312,7 @@ public final class VmLauncher {
                                     "-L",
                                     storage.resources.getPath(),
                                     "-machine",
-                                    boot == Boot.INSTALLER_A72
-                                            ? "virt,gic-version=2,virtualization=off,highmem=on"
-                                            : "virt,gic-version=3,virtualization=off,highmem=on",
+                                    machine,
                                     "-cpu",
                                     boot == Boot.INSTALLER_A72
                                             ? "cortex-a72"
@@ -302,7 +322,7 @@ public final class VmLauncher {
                                                             ? "max,pauth-impdef=on"
                                                             : "cortex-a72",
                                     "-accel",
-                                    (singleThreadTcg || cores <= 2 ? FusionPolicy.armAcceleration(effectiveMemory, singleThreadTcg) : "tcg,thread=multi,tb-size=" + (effectiveMemory >= 3072 ? 128 : 64)),
+                                    acceleration,
                                     "-smp",
                                     Integer.toString(boot == Boot.RECOVERY_ISO ? 1 : cores),
                                     "-m",
@@ -350,6 +370,7 @@ public final class VmLauncher {
                                 "usb-tablet,bus=usb.0"));
                 configureStorage(args, profile, storage, boot);
             }
+            if (fileBackedRam) configureFileBackedRam(args);
 
             listener.log("Boot configuration: " + args);
             if (cancel) return;
@@ -380,6 +401,7 @@ public final class VmLauncher {
                                 QmpController current = monitor;
                                 if (current == null || process != child) return;
                                 listener.log("QMP boot status: " + current.execute("query-status"));
+                                if (fileBackedRam) logHostProcessMemory(current);
                                 return;
                             } catch (InterruptedException e) {
                                 Thread.currentThread().interrupt();
@@ -632,6 +654,19 @@ public final class VmLauncher {
                         "usb-storage,bus=usb.0,drive=installer,removable=on,bootindex=1"));
     }
 
+    private void configureFileBackedRam(List<String> args) throws IOException {
+        File directory = context.getCacheDir();
+        if ((directory.getUsableSpace() >> 20) < RAM_BACKING_SPACE_MIB) {
+            throw new IOException("File-backed RAM needs at least 5 GiB free in internal storage.");
+        }
+        // QEMU creates and unlinks its backing file when mem-path points to a directory.
+        String path = directory.getAbsolutePath().replace(",", ",,");
+        args.addAll(Arrays.asList(
+                "-object", "memory-backend-file,id=guestmem,size=" + FILE_BACKED_RAM_MIB
+                        + "M,mem-path=" + path + ",share=on,prealloc=off",
+                "-device", "virtio-balloon-pci,id=balloon0"));
+    }
+
     private static final class HostMemory {
         final int totalPhysicalMiB;
         final int availableMiB;
@@ -690,7 +725,8 @@ public final class VmLauncher {
         }
     }
 
-    private int resolveMemory(int requestedMemory, int cores, boolean adaptiveMemory, Boot boot)
+    private int resolveMemory(int requestedMemory, int cores, boolean adaptiveMemory, Boot boot,
+            boolean fileBackedRam)
             throws IOException {
         if (requestedMemory < FusionPolicy.MIN_MEMORY_MIB
                 || requestedMemory > FusionPolicy.MAX_MEMORY_MIB
@@ -731,7 +767,23 @@ public final class VmLauncher {
                         host.lowMemory);
 
         int chosenRam;
-        if (adaptiveMemory) {
+        if (fileBackedRam) {
+            if (requestedMemory != FILE_BACKED_RAM_MIB) {
+                throw new IOException("Set target memory to 4096 MiB to use file-backed RAM.");
+            }
+            if (host.lowMemory) {
+                throw new IOException("Android reports low memory. Close background apps and retry.");
+            }
+            if (plan.safeCeilingMiB < BALLOON_TARGET_MIB) {
+                throw new IOException("File-backed RAM needs a safe physical RAM budget of at least "
+                        + BALLOON_TARGET_MIB + " MiB (current ceiling " + plan.safeCeilingMiB
+                        + " MiB). Close background apps and retry.");
+            }
+            chosenRam = FILE_BACKED_RAM_MIB;
+            listener.log("[EXPERIMENTAL] File-backed RAM: guest configured for 4096 MiB, safe "
+                    + "physical budget " + plan.safeCeilingMiB
+                    + " MiB. Host RAM and storage use grow as the guest touches pages.");
+        } else if (adaptiveMemory) {
             if (!plan.sufficient) {
                 throw new IOException(
                         "Adaptive RAM blocked launch: "
@@ -821,6 +873,60 @@ public final class VmLauncher {
                         listener.status("Powered off");
                     }
                 });
+    }
+
+    public void guestMemory(Integer targetMiB) {
+        QmpController current = monitor;
+        if (current == null) {
+            listener.log("Guest memory controls require a running VM.");
+            return;
+        }
+        controls.execute(() -> {
+            if (current != monitor) return;
+            if (targetMiB != null && targetMiB != BALLOON_TARGET_MIB
+                    && targetMiB != FILE_BACKED_RAM_MIB) {
+                listener.log("Unsupported memory balloon target.");
+                return;
+            }
+            try {
+                long actual = current.queryBalloonBytes();
+                if (targetMiB != null) {
+                    current.setBalloonBytes((long) targetMiB << 20);
+                    listener.log("Requested guest memory target " + targetMiB
+                            + " MiB. Check memory status after the guest balloon driver responds.");
+                    actual = current.queryBalloonBytes();
+                }
+                listener.log("Guest RAM reported by QMP: " + (actual >> 20) + " MiB.");
+            } catch (Exception error) {
+                listener.log("QMP balloon unavailable: " + error.getMessage());
+            }
+            logHostProcessMemory(current);
+        });
+    }
+
+    private void logHostProcessMemory(QmpController current) {
+        try {
+            int tid = current.queryVcpuThreadId();
+            if (tid <= 0) throw new IOException("Invalid QEMU thread ID");
+            File proc = new File("/proc", Integer.toString(tid));
+            List<String> measurements = new ArrayList<>();
+            for (String line : Files.readAllLines(new File(proc, "status").toPath())) {
+                if (line.startsWith("VmRSS:") || line.startsWith("RssAnon:")
+                        || line.startsWith("RssFile:")) {
+                    measurements.add(line.replaceAll("\\s+", " ").trim());
+                }
+            }
+            if (measurements.isEmpty()) throw new IOException("RSS fields are unavailable");
+            try (BufferedReader oom = new BufferedReader(new FileReader(new File(proc, "oom_score_adj")))) {
+                String score = oom.readLine();
+                if (score != null) measurements.add("oom_score_adj: " + score.trim());
+            } catch (IOException ignored) {
+                // Android may restrict the OOM score even when status is readable.
+            }
+            listener.log("QEMU host process: " + String.join(" · ", measurements));
+        } catch (Exception error) {
+            listener.log("QEMU host process memory unavailable: " + error.getMessage());
+        }
     }
 
     public void command(String command) {

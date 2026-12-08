@@ -352,7 +352,8 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
             "Query VM Execution Status",
             "Power On to UEFI Firmware (Verify Pair)",
             "Import Install Media (ISO)…",
-            "Reset UEFI Variables (Safe Backup)"
+            "Reset UEFI Variables (Safe Backup)",
+            "Guest Memory…"
         };
         new AlertDialog.Builder(this)
                 .setTitle("Virtual Machine")
@@ -380,6 +381,9 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
                                     break;
                                 case 6:
                                     confirmResetUefi();
+                                    break;
+                                case 7:
+                                    guestMemoryMenu();
                                     break;
                             }
                         })
@@ -410,7 +414,8 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
                                 + memory()
                                 + " MiB"
                                 + (expRam ? " [Experimental]" : "")
-                                + (adaptiveRam() ? " · Adaptive" : " · Manual"),
+                                + (fileBackedRam() ? " · File-backed"
+                                        : adaptiveRam() ? " · Adaptive" : " · Manual"),
                         () -> {
                             holder[0].dismiss();
                             hardwareDialog();
@@ -515,8 +520,24 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
                 diagnostic ? 512 : memory(),
                 diagnostic ? 1 : cores(),
                 !diagnostic && adaptiveRam(),
+                fileBackedRam(),
                 firmwareProfile(),
                 stallTimeoutSeconds());
+    }
+
+    private void guestMemoryMenu() {
+        new AlertDialog.Builder(this)
+                .setTitle("Guest Memory")
+                .setItems(new String[] {"Inspect memory", "Request 2048 MiB balloon target",
+                        "Restore 4096 MiB"}, (dialog, index) -> {
+                    if (service == null) return;
+                    logPanel.setVisibility(View.VISIBLE);
+                    Integer targetMiB = null;
+                    if (index == 1) targetMiB = 2048;
+                    if (index == 2) targetMiB = 4096;
+                    service.guestMemory(targetMiB);
+                })
+                .show();
     }
 
     private void powerMenu() {
@@ -558,6 +579,10 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
         adaptive.setText("Adaptive RAM (block launch if safe headroom is below 512 MiB)");
         adaptive.setChecked(adaptiveRam());
         fields.addView(adaptive);
+        CheckBox fileBacked = new CheckBox(this);
+        fileBacked.setText("File-backed RAM (experimental, 4096 MiB only)");
+        fileBacked.setChecked(fileBackedRam());
+        fields.addView(fileBacked);
 
         new AlertDialog.Builder(this)
                 .setTitle("Processors & Memory")
@@ -571,10 +596,19 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
                                 int cpu = Integer.parseInt(vcpu.getText().toString().trim());
                                 if (mib < 512 || mib > 6144 || cpu < 1 || cpu > 8)
                                     throw new NumberFormatException();
+                                if (fileBacked.isChecked()
+                                        && mib != FusionPolicy.WINDOWS_RECOMMENDED_MIN_MIB) {
+                                    Toast.makeText(this,
+                                                    "Set target memory to 4096 MiB for file-backed RAM.",
+                                                    Toast.LENGTH_LONG)
+                                            .show();
+                                    return;
+                                }
                                 settings.edit()
                                         .putInt(selected + ".ram", mib)
                                         .putInt(selected + ".cpu", cpu)
                                         .putBoolean(selected + ".adaptiveRam", adaptive.isChecked())
+                                        .putBoolean(selected + ".fileBackedRam", fileBacked.isChecked())
                                         .apply();
                                 refreshMachine();
                             } catch (NumberFormatException error) {
@@ -890,7 +924,7 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
                         + memory()
                         + " MiB"
                         + (expRam ? " [Experimental RAM]" : "")
-                        + (adaptiveRam() ? " · Adaptive" : "")
+                        + (fileBackedRam() ? " · File-backed" : adaptiveRam() ? " · Adaptive" : "")
                         + " · "
                         + firmwareProfile().label);
         LinearLayout rows = (LinearLayout) ((ScrollView) library.getChildAt(0)).getChildAt(0);
@@ -922,6 +956,10 @@ public final class WorkspaceActivity extends Activity implements VmForegroundSer
 
     private boolean adaptiveRam() {
         return settings.getBoolean(selected + ".adaptiveRam", true);
+    }
+
+    private boolean fileBackedRam() {
+        return settings.getBoolean(selected + ".fileBackedRam", false);
     }
 
     private int stallTimeoutSeconds() {

@@ -164,6 +164,7 @@ public final class VmForegroundService extends Service implements VmLauncher.Lis
             int memoryMiB,
             int cores,
             boolean adaptiveMemory,
+            boolean fileBackedRam,
             VmLauncher.FirmwareProfile firmwareProfile,
             int stallTimeoutSeconds) {
         if (launcher.busy()) return;
@@ -173,7 +174,8 @@ public final class VmForegroundService extends Service implements VmLauncher.Lis
         promoteForeground("Starting " + vmName + "…");
         acquireWakeLock();
         launcher.start(
-                vmId, boot, memoryMiB, cores, adaptiveMemory, firmwareProfile, stallTimeoutSeconds);
+                vmId, boot, memoryMiB, cores, adaptiveMemory, fileBackedRam, firmwareProfile,
+                stallTimeoutSeconds);
     }
 
     public void importIso(String vmId, String vmName, Uri uri) {
@@ -196,6 +198,10 @@ public final class VmForegroundService extends Service implements VmLauncher.Lis
 
     public void command(String command) {
         launcher.command(command);
+    }
+
+    public void guestMemory(Integer targetMiB) {
+        launcher.guestMemory(targetMiB);
     }
 
     public void snoozeStallAlert() {

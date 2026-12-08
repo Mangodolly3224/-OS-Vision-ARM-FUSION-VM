@@ -21,6 +21,12 @@ Use **Start → Framebuffer probe** to check CPU emulation and the console. Use 
 
 TianoCore receives the matched code and variables pflash pair and all boot devices at cold start. QMP handles control after process startup. Matching the firmware pair and making the CD-ROM available during firmware enumeration were verified on Linux. The shipped Android engine, real installer boots, performance on the Motorola Edge 60 Pro, and Android 17 installation require device testing.
 
+## Experimental file-backed RAM
+
+Under **Settings → Processors & Memory**, set **4096 MiB** and enable **File-backed RAM**. Standard disk and installer boots use a sparse backing file in Android's internal cache. QEMU unlinks the file when it opens it and releases the storage when it exits. Fusion checks for a 2 GiB safe RAM budget and 5 GiB free storage before launching. Guest activity can still drive resident memory above 2 GiB, trigger storage writes, or cause Android to stop the VM under memory pressure.
+
+Once the installed guest has an ARM64 VirtIO balloon driver, open **Virtual Machine → Guest Memory** to request 2048 MiB or restore 4096 MiB. **Inspect memory** shows guest RAM reported by QMP and host RSS where Android allows access. The QMP target is asynchronous and the balloon depends on the guest driver. Keep Windows' pagefile system-managed, especially while testing a reduced memory target.
+
 ## Source history
 
 This integration branch joins the original Android host revision `1b45e31a8b5c830ca6664f2820e2deff29e00a2e` and the original OS Vision ARM history through `f1f1f3d`. The original repositories retain their independently maintained main branches. The new host uses the compact framebuffer path from the OS Vision ARM stages. The previous Vectras X11/Alpine runtime and non-ARM64 guest targets remain available in the original host history. The new package ID gives Fusion a separate Android data directory.

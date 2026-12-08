@@ -38,11 +38,21 @@ def wait_for(log, marker, process):
     raise RuntimeError(f"Did not observe {marker!r}:\n{output}")
 
 
-def run(work, name, args, marker, verify):
+def run(work, name, args, marker, verify, file_backed_ram=False):
     log = work / f"{name}.log"
     endpoint = work / f"{name}.sock"
-    command = ["qemu-system-aarch64", "-machine", "virt,gic-version=3", "-cpu", "cortex-a72",
-               "-accel", "tcg,thread=multi,tb-size=32", "-m", "512", "-display", "none",
+    machine = "virt,gic-version=3"
+    memory = "512"
+    if file_backed_ram:
+        backing = work / "ram-backing"
+        backing.mkdir()
+        machine += ",memory-backend=guestmem"
+        memory = "4096"
+        args = [*args, "-object",
+                f"memory-backend-file,id=guestmem,size=4096M,mem-path={backing},share=on,prealloc=off",
+                "-device", "virtio-balloon-pci,id=balloon0"]
+    command = ["qemu-system-aarch64", "-machine", machine, "-cpu", "cortex-a72",
+               "-accel", "tcg,thread=multi,tb-size=32", "-m", memory, "-display", "none",
                "-device", "ramfb", "-serial", "stdio", "-monitor", "none", "-nic", "none",
                "-qmp", f"unix:{endpoint},server=on,wait=off", *args]
     with log.open("wb") as output, subprocess.Popen(
@@ -56,6 +66,14 @@ def run(work, name, args, marker, verify):
                     assert "QMP" in json.loads(replies.readline())
                     qmp(replies, connection, "qmp_capabilities")
                     assert qmp(replies, connection, "query-status")["running"]
+                    if file_backed_ram:
+                        backend = next(device for device in qmp(replies, connection, "query-memdev")
+                                       if device["id"] == "guestmem")
+                        assert backend["size"] == 4 << 30 and backend["share"] and not backend["prealloc"]
+                        assert not any(backing.iterdir()), "QEMU left a named RAM backing file"
+                        qmp(replies, connection, "balloon", {"value": 2 << 30})
+                        # The UEFI probe has no guest balloon driver. QMP acceptance is asynchronous.
+                        assert qmp(replies, connection, "query-balloon")["actual"] == 4 << 30
                     if verify:
                         frame = work / "frame.ppm"
                         deadline = time.monotonic() + 8
@@ -99,3 +117,9 @@ with tempfile.TemporaryDirectory(prefix="fusion-") as directory:
         "-device", "virtio-scsi-pci,id=scsi",
         "-device", "scsi-cd,bus=scsi.0,drive=installer,bootindex=1"],
         "OS Vision UEFI media probe reached entry", False)
+    with gzip.open(ASSETS / "vars.fd.gzip", "rb") as source, (work / "vars.fd").open("wb") as dest:
+        shutil.copyfileobj(source, dest)
+    run(work, "File-backed RAM USB boot", [*firmware,
+        "-drive", f"if=none,id=installer,media=cdrom,readonly=on,format=raw,file={media}",
+        "-device", "usb-storage,bus=usb.0,drive=installer,removable=on,bootindex=1"],
+        "OS Vision UEFI media probe reached entry", False, file_backed_ram=True)

@@ -66,6 +66,19 @@ public final class QmpController {
         return execute("human-monitor-command", new JSONObject().put("command-line", command));
     }
 
+    public long queryBalloonBytes() throws Exception {
+        return execute("query-balloon").getJSONObject("return").getLong("actual");
+    }
+
+    public void setBalloonBytes(long targetBytes) throws Exception {
+        execute("balloon", new JSONObject().put("value", targetBytes));
+    }
+
+    public int queryVcpuThreadId() throws Exception {
+        return execute("query-cpus-fast").getJSONArray("return").getJSONObject(0)
+                .getInt("thread-id");
+    }
+
     public String queryStatusName() throws Exception {
         JSONObject reply = execute("query-status");
         JSONObject ret = reply.optJSONObject("return");
